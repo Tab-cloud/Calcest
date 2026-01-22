@@ -1,0 +1,50 @@
+{
+  "name": "calcest",
+  "version": "1.0.0",
+  "description": "集中式财务管理平台 - Stripe 中间层",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --filter './apps/*' dev",
+    "dev:api": "bun run --filter './apps/api' dev",
+    "dev:admin": "bun run --filter './apps/admin' dev",
+    "build": "bun run build:api && bun run build:admin",
+    "build:api": "bun run --filter './apps/api' build",
+    "build:admin": "bun run --filter './apps/admin' build",
+    "start": "bun run --filter './apps/api' start",
+    "start:admin": "bun run --filter './apps/admin' start",
+    "lint": "bun run lint:api && bun run lint:admin",
+    "lint:api": "bun run --filter './apps/api' lint",
+    "lint:admin": "bun run --filter './apps/admin' lint",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "test": "bun test",
+    "test:api": "bun run --filter './apps/api' test",
+    "test:admin": "bun run --filter './apps/admin' test",
+    "prisma:generate": "bun run --filter './apps/api' prisma:generate",
+    "prisma:migrate": "bun run --filter './apps/api' prisma:migrate",
+    "prisma:studio": "bun run --filter './apps/api' prisma:studio",
+    "clean": "rm -rf node_modules apps/*/node_modules packages/*/node_modules apps/*/.next apps/*/dist"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "prettier": "^3.1.0",
+    "typescript": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "bun": ">=1.0.0"
+  },
+  "keywords": [
+    "stripe",
+    "payment",
+    "financial",
+    "management",
+    "billing",
+    "subscription"
+  ],
+  "author": "Tab-cloud",
+  "license": "MIT"
+}

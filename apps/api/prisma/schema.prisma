@@ -1,0 +1,398 @@
+// Prisma Schema for Calcest Financial Management Platform
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// 项目管理
+// ============================================
+
+model Project {
+  id               String   @id @default(uuid())
+  name             String   @db.VarChar(255)
+  code             String   @unique @db.VarChar(50) // 项目代码，用于API识别
+  stripeAccountId  String?  @map("stripe_account_id") @db.VarChar(255)
+  webhookSecret    String?  @map("webhook_secret") @db.VarChar(255)
+  apiKey           String   @map("api_key") @db.VarChar(255)
+  status           ProjectStatus @default(ACTIVE)
+  metadata         Json?
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  // 关联关系
+  customers        Customer[]
+  products         Product[]
+  orders           Order[]
+  subscriptions    Subscription[]
+  invoices         Invoice[]
+  refunds          Refund[]
+  transactions     Transaction[]
+
+  @@index([code])
+  @@index([status])
+  @@map("projects")
+}
+
+enum ProjectStatus {
+  ACTIVE
+  INACTIVE
+}
+
+// ============================================
+// 客户管理
+// ============================================
+
+model Customer {
+  id                String   @id @default(uuid())
+  projectId         String   @map("project_id")
+  stripeCustomerId  String   @unique @map("stripe_customer_id") @db.VarChar(255)
+  email             String   @db.VarChar(255)
+  name              String?  @db.VarChar(255)
+  phone             String?  @db.VarChar(50)
+  metadata          Json?
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  // 关联关系
+  project           Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  orders            Order[]
+  subscriptions     Subscription[]
+  invoices          Invoice[]
+
+  @@index([projectId])
+  @@index([email])
+  @@index([stripeCustomerId])
+  @@map("customers")
+}
+
+// ============================================
+// 产品管理
+// ============================================
+
+model Product {
+  id               String        @id @default(uuid())
+  projectId        String        @map("project_id")
+  stripeProductId  String        @map("stripe_product_id") @db.VarChar(255)
+  stripePriceId    String        @map("stripe_price_id") @db.VarChar(255)
+  name             String        @db.VarChar(255)
+  description      String?       @db.Text
+  price            Decimal       @db.Decimal(10, 2)
+  currency         String        @db.VarChar(3) // ISO 4217 currency code
+  interval         PriceInterval @default(ONETIME)
+  trialPeriodDays  Int?          @map("trial_period_days")
+  metadata         Json?
+  status           ProductStatus @default(ACTIVE)
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  // 关联关系
+  project          Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([stripeProductId])
+  @@index([status])
+  @@map("products")
+}
+
+enum ProductStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum PriceInterval {
+  ONETIME
+  MONTH
+  YEAR
+}
+
+// ============================================
+// 订单管理
+// ============================================
+
+model Order {
+  id                   String       @id @default(uuid())
+  projectId            String       @map("project_id")
+  customerId           String       @map("customer_id")
+  stripePaymentIntentId String?     @unique @map("stripe_payment_intent_id") @db.VarChar(255)
+  orderNumber          String       @unique @map("order_number") @db.VarChar(50)
+  amount               Decimal      @db.Decimal(10, 2)
+  currency             String       @db.VarChar(3)
+  status               OrderStatus  @default(PENDING)
+  paymentMethod        String?      @map("payment_method") @db.VarChar(50)
+  description          String?      @db.Text
+  metadata             Json?
+  paidAt               DateTime?    @map("paid_at")
+  cancelledAt          DateTime?    @map("cancelled_at")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
+
+  // 关联关系
+  project              Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  customer             Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  refunds              Refund[]
+  invoices             Invoice[]
+
+  @@index([projectId])
+  @@index([customerId])
+  @@index([status])
+  @@index([orderNumber])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+// ============================================
+// 订阅管理
+// ============================================
+
+model Subscription {
+  id                    String             @id @default(uuid())
+  projectId             String             @map("project_id")
+  customerId            String             @map("customer_id")
+  stripeSubscriptionId  String             @unique @map("stripe_subscription_id") @db.VarChar(255)
+  stripePriceId         String             @map("stripe_price_id") @db.VarChar(255)
+  status                SubscriptionStatus @default(ACTIVE)
+  quantity              Int                @default(1)
+  currentPeriodStart    DateTime           @map("current_period_start")
+  currentPeriodEnd      DateTime           @map("current_period_end")
+  trialStart            DateTime?          @map("trial_start")
+  trialEnd              DateTime?          @map("trial_end")
+  cancelAtPeriodEnd     Boolean            @default(false) @map("cancel_at_period_end")
+  canceledAt            DateTime?          @map("canceled_at")
+  metadata              Json?
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+
+  // 关联关系
+  project               Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  customer              Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([customerId])
+  @@index([status])
+  @@index([stripeSubscriptionId])
+  @@map("subscriptions")
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  TRIALING
+  INCOMPLETE
+  INCOMPLETE_EXPIRED
+  UNPAID
+}
+
+// ============================================
+// 发票管理
+// ============================================
+
+model Invoice {
+  id              String        @id @default(uuid())
+  projectId       String        @map("project_id")
+  customerId      String        @map("customer_id")
+  orderId         String?       @map("order_id")
+  stripeInvoiceId String?       @unique @map("stripe_invoice_id") @db.VarChar(255)
+  invoiceNumber   String        @unique @map("invoice_number") @db.VarChar(50)
+  amount          Decimal       @db.Decimal(10, 2)
+  tax             Decimal       @default(0) @db.Decimal(10, 2)
+  total           Decimal       @db.Decimal(10, 2)
+  currency        String        @db.VarChar(3)
+  status          InvoiceStatus @default(DRAFT)
+  dueDate         DateTime?     @map("due_date")
+  paidAt          DateTime?     @map("paid_at")
+  sentAt          DateTime?     @map("sent_at")
+  pdfUrl          String?       @map("pdf_url") @db.VarChar(500)
+  notes           String?       @db.Text
+  metadata        Json?
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  // 关联关系
+  project         Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  customer        Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  order           Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([customerId])
+  @@index([orderId])
+  @@index([status])
+  @@index([invoiceNumber])
+  @@map("invoices")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  VOID
+  OVERDUE
+}
+
+// ============================================
+// 退款管理
+// ============================================
+
+model Refund {
+  id              String       @id @default(uuid())
+  projectId       String       @map("project_id")
+  orderId         String       @map("order_id")
+  stripeRefundId  String?      @unique @map("stripe_refund_id") @db.VarChar(255)
+  amount          Decimal      @db.Decimal(10, 2)
+  currency        String       @db.VarChar(3)
+  reason          String?      @db.VarChar(255)
+  status          RefundStatus @default(PENDING)
+  approvedBy      String?      @map("approved_by") @db.VarChar(255)
+  approvedAt      DateTime?    @map("approved_at")
+  rejectedReason  String?      @map("rejected_reason") @db.Text
+  metadata        Json?
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  // 关联关系
+  project         Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  order           Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([orderId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("refunds")
+}
+
+enum RefundStatus {
+  PENDING
+  APPROVED
+  SUCCEEDED
+  REJECTED
+  FAILED
+}
+
+// ============================================
+// 交易记录
+// ============================================
+
+model Transaction {
+  id                    String          @id @default(uuid())
+  projectId             String          @map("project_id")
+  type                  TransactionType
+  stripeTransactionId   String?         @map("stripe_transaction_id") @db.VarChar(255)
+  amount                Decimal         @db.Decimal(10, 2)
+  currency              String          @db.VarChar(3)
+  status                String          @db.VarChar(50)
+  fee                   Decimal         @default(0) @db.Decimal(10, 2)
+  netAmount             Decimal         @map("net_amount") @db.Decimal(10, 2)
+  description           String?         @db.Text
+  metadata              Json?
+  createdAt             DateTime        @default(now()) @map("created_at")
+
+  // 关联关系
+  project               Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([type])
+  @@index([createdAt])
+  @@map("transactions")
+}
+
+enum TransactionType {
+  PAYMENT
+  REFUND
+  TRANSFER
+  ADJUSTMENT
+}
+
+// ============================================
+// 管理员用户
+// ============================================
+
+model AdminUser {
+  id           String         @id @default(uuid())
+  email        String         @unique @db.VarChar(255)
+  passwordHash String         @map("password_hash") @db.VarChar(255)
+  name         String         @db.VarChar(255)
+  role         AdminRole      @default(VIEWER)
+  status       AdminStatus    @default(ACTIVE)
+  lastLoginAt  DateTime?      @map("last_login_at")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  // 关联关系
+  auditLogs    AuditLog[]
+
+  @@index([email])
+  @@index([status])
+  @@map("admin_users")
+}
+
+enum AdminRole {
+  ADMIN        // 超级管理员
+  ACCOUNTANT   // 财务人员
+  VIEWER       // 只读用户
+}
+
+enum AdminStatus {
+  ACTIVE
+  INACTIVE
+  LOCKED
+}
+
+// ============================================
+// 审计日志
+// ============================================
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  adminUserId  String?  @map("admin_user_id")
+  action       String   @db.VarChar(100)
+  entityType   String   @map("entity_type") @db.VarChar(50)
+  entityId     String?  @map("entity_id")
+  changes      Json?
+  ipAddress    String?  @map("ip_address") @db.VarChar(45) // IPv6 compatible
+  userAgent    String?  @map("user_agent") @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // 关联关系
+  adminUser    AdminUser? @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+
+  @@index([adminUserId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================
+// API 密钥日志（可选，用于API调用追踪）
+// ============================================
+
+model ApiLog {
+  id           String   @id @default(uuid())
+  projectId    String   @map("project_id")
+  endpoint     String   @db.VarChar(255)
+  method       String   @db.VarChar(10)
+  statusCode   Int      @map("status_code")
+  responseTime Int      @map("response_time") // 毫秒
+  ipAddress    String?  @map("ip_address") @db.VarChar(45)
+  userAgent    String?  @map("user_agent") @db.Text
+  errorMessage String?  @map("error_message") @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([projectId])
+  @@index([endpoint])
+  @@index([createdAt])
+  @@map("api_logs")
+}
