@@ -1,31 +1,56 @@
-import { MiddlewareHandler } from 'hono';
-import { logger } from '@/utils/logger.js';
-import { handleError } from '@/utils/error.js';
+import { Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { ZodError } from 'zod';
+import { AppError } from '../utils/error';
+import { logger } from '../utils/logger';
 
-/**
- * 全局错误处理中间件
- */
-export const errorHandler: MiddlewareHandler = async (c, next) => {
-  try {
-    await next();
-  } catch (error: any) {
-    const result = handleError(error);
-
-    logger.error({
-      error: result,
-      request: {
-        method: c.req.method,
-        url: c.req.url,
-        headers: c.req.header(),
+export function errorHandler(err: Error, c: Context) {
+  // Handle Zod validation errors
+  if (err instanceof ZodError) {
+    return c.json({
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Validation failed',
+        details: err.errors.map((e) => ({
+          field: e.path.join('.'),
+          message: e.message,
+        })),
       },
-    });
-
-    return c.json(
-      {
-        success: false,
-        ...result.error,
-      },
-      result.status
-    );
+    }, 422);
   }
-};
+
+  // Handle custom app errors
+  if (err instanceof AppError) {
+    return c.json({
+      success: false,
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      },
+    }, err.statusCode);
+  }
+
+  // Handle Hono HTTP exceptions
+  if (err instanceof HTTPException) {
+    return c.json({
+      success: false,
+      error: {
+        code: 'HTTP_ERROR',
+        message: err.message,
+      },
+    }, err.status);
+  }
+
+  // Handle unexpected errors
+  logger.error('Unhandled error', err);
+
+  return c.json({
+    success: false,
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: 'An unexpected error occurred',
+    },
+  }, 500);
+}

@@ -1,76 +1,97 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { apiKeyAuth } from '@/middleware/auth.js';
-import { paymentService } from '@/services/payment.service.js';
+import { apiKeyAuth } from '../../middleware/auth';
+import * as paymentService from '../../services/payment.service';
+import { paginationSchema } from '../../utils/pagination';
 
 const payments = new Hono();
 
-// 应用认证中间件
-payments.use('*', apiKeyAuth);
+payments.use('/*', apiKeyAuth);
 
-/**
- * 创建支付意图
- */
-payments.post(
-  '/intents',
-  zValidator(
-    'json',
-    z.object({
-      customer_id: z.string().uuid(),
-      amount: z.number().positive(),
-      currency: z.string().min(3).max(3).default('usd'),
-      description: z.string().optional(),
-      metadata: z.record(z.any()).optional(),
-    })
-  ),
-  async (c) => {
-    const project = c.get('project');
-    const body = c.req.valid('json');
+const createPaymentSchema = z.object({
+  customerId: z.string().uuid(),
+  productId: z.string().uuid().optional(),
+  amount: z.number().positive(),
+  currency: z.string().length(3).optional(),
+  paymentMethod: z.string().optional(),
+  metadata: z.record(z.unknown()).optional(),
+});
 
-    const result = await paymentService.createPaymentIntent({
-      projectId: project.id,
-      customerId: body.customer_id,
-      amount: body.amount,
-      currency: body.currency,
-      description: body.description,
-      metadata: body.metadata,
-    });
-
-    return c.json({
-      success: true,
-      data: result,
-    });
-  }
-);
-
-/**
- * 确认支付
- */
-payments.post('/intents/:intent_id/confirm', async (c) => {
-  const intentId = c.req.param('intent_id');
+// Create payment
+payments.post('/', async (c) => {
   const project = c.get('project');
+  const body = await c.req.json();
+  const input = createPaymentSchema.parse(body);
 
-  const result = await paymentService.confirmPayment(intentId);
+  const payment = await paymentService.createPayment({
+    projectId: project.id,
+    ...input,
+  });
 
   return c.json({
     success: true,
-    data: result,
+    data: payment,
+  }, 201);
+});
+
+// List payments
+payments.get('/', async (c) => {
+  const project = c.get('project');
+  const query = c.req.query();
+  const params = paginationSchema.parse(query);
+
+  const filters = {
+    status: query.status as any,
+    customerId: query.customerId,
+    productId: query.productId,
+    startDate: query.startDate ? new Date(query.startDate) : undefined,
+    endDate: query.endDate ? new Date(query.endDate) : undefined,
+  };
+
+  const result = await paymentService.listPayments(project.id, params, filters);
+
+  return c.json({
+    success: true,
+    ...result,
   });
 });
 
-/**
- * 获取支付状态
- */
-payments.get('/intents/:intent_id', async (c) => {
-  const intentId = c.req.param('intent_id');
+// Get payment by ID
+payments.get('/:id', async (c) => {
   const project = c.get('project');
+  const paymentId = c.req.param('id');
 
-  const order = await paymentService.getPaymentStatus(intentId);
+  const payment = await paymentService.getPaymentById(project.id, paymentId);
 
   return c.json({
     success: true,
-    data: order,
+    data: payment,
+  });
+});
+
+// Confirm payment
+payments.post('/:id/confirm', async (c) => {
+  const project = c.get('project');
+  const paymentId = c.req.param('id');
+
+  const payment = await paymentService.confirmPayment(project.id, paymentId);
+
+  return c.json({
+    success: true,
+    data: payment,
+  });
+});
+
+// Cancel payment
+payments.post('/:id/cancel', async (c) => {
+  const project = c.get('project');
+  const paymentId = c.req.param('id');
+
+  const payment = await paymentService.cancelPayment(project.id, paymentId);
+
+  return c.json({
+    success: true,
+    data: payment,
   });
 });
 

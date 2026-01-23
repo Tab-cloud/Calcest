@@ -173,9 +173,9 @@ bun run dev:admin    # 启动管理后台 (端口 3001)
 
 ### 6. 访问应用
 
-- **API 文档**: http://localhost:3000/docs
-- **管理后台**: http://localhost:3001
-- **健康检查**: http://localhost:3000/health
+- **API 文档**: http://localhost:7000/docs
+- **管理后台**: http://localhost:7000
+- **健康检查**: http://localhost:6666/health
 
 默认管理员账号：
 - 邮箱: `admin@calcest.com`
@@ -341,7 +341,7 @@ Authorization: Bearer <token>
    ```bash
    # API 服务
    bun run start:api
-
+   
    # 管理后台
    bun run start:admin
    ```

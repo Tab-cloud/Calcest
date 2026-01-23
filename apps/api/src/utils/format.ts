@@ -1,81 +1,47 @@
-/**
- * 格式化金额（分转元）
- */
-export function formatAmountFromCents(amount: number, currency: string = 'usd'): string {
-  const divisor = currency.toLowerCase() === 'jpy' ? 1 : 100;
-  return (amount / divisor).toFixed(2);
-}
+import { Decimal } from '@prisma/client/runtime/library';
 
-/**
- * 格式化金额（元转分）
- */
-export function formatAmountToCents(amount: number | string, currency: string = 'usd'): number {
-  const divisor = currency.toLowerCase() === 'jpy' ? 1 : 100;
-  return Math.round(Number(amount) * divisor);
-}
+export function formatCurrency(amount: number | Decimal, currency: string = 'CNY'): string {
+  const numAmount = typeof amount === 'number' ? amount : Number(amount);
 
-/**
- * 格式化货币显示
- */
-export function formatCurrency(amount: number, currency: string = 'USD'): string {
-  return new Intl.NumberFormat('en-US', {
+  const formatter = new Intl.NumberFormat('zh-CN', {
     style: 'currency',
-    currency: currency.toUpperCase(),
-  }).format(amount);
+    currency: currency,
+  });
+
+  return formatter.format(numAmount);
 }
 
-/**
- * 格式化日期
- */
-export function formatDate(date: Date | string, format: string = 'YYYY-MM-DD HH:mm:ss'): string {
+export function formatDate(date: Date | string): string {
   const d = typeof date === 'string' ? new Date(date) : date;
-
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hours = String(d.getHours()).padStart(2, '0');
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  const seconds = String(d.getSeconds()).padStart(2, '0');
-
-  return format
-    .replace('YYYY', String(year))
-    .replace('MM', month)
-    .replace('DD', day)
-    .replace('HH', hours)
-    .replace('mm', minutes)
-    .replace('ss', seconds);
+  return d.toISOString();
 }
 
-/**
- * 生成订单号
- */
-export function generateOrderNumber(): string {
-  const timestamp = Date.now().toString(36);
-  const random = Math.random().toString(36).substring(2, 8);
-  return `ORD${timestamp}${random}`.toUpperCase();
+export function formatDateLocal(date: Date | string): string {
+  const d = typeof date === 'string' ? new Date(date) : date;
+  return d.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 }
 
-/**
- * 生成发票号
- */
-export function generateInvoiceNumber(): string {
-  const timestamp = Date.now().toString(36);
-  const random = Math.random().toString(36).substring(2, 8);
-  return `INV${timestamp}${random}`.toUpperCase();
+export function toDecimal(value: number | string): Decimal {
+  return new Decimal(value);
 }
 
-/**
- * 截断文本
- */
-export function truncate(text: string, maxLength: number = 50): string {
-  if (text.length <= maxLength) return text;
-  return text.substring(0, maxLength) + '...';
+export function decimalToNumber(value: Decimal): number {
+  return Number(value);
 }
 
-/**
- * 验证邮箱格式
- */
-export function isValidEmail(email: string): boolean {
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  return emailRegex.test(email);
+export function sanitizeObject<T extends Record<string, unknown>>(obj: T): T {
+  const sanitized = { ...obj };
+  for (const key of Object.keys(sanitized)) {
+    if (sanitized[key] === undefined) {
+      delete sanitized[key];
+    }
+  }
+  return sanitized;
 }

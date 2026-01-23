@@ -1,13 +1,23 @@
 import Stripe from 'stripe';
-import { env } from './env.js';
+import { env } from './env';
 
-// 创建 Stripe 实例
-export const stripe = new Stripe(env.STRIPE_SECRET_KEY, {
-  apiVersion: env.STRIPE_API_VERSION as Stripe.LatestApiVersion,
-  typescript: true,
-  appInfo: {
-    name: env.APP_NAME,
-    version: '1.0.0',
-    url: env.APP_URL,
-  },
-});
+let stripe: Stripe | null = null;
+
+export function getStripe(): Stripe | null {
+  if (!env.STRIPE_SECRET_KEY) {
+    return null;
+  }
+
+  if (!stripe) {
+    stripe = new Stripe(env.STRIPE_SECRET_KEY, {
+      apiVersion: '2023-10-16',
+      typescript: true,
+    });
+  }
+
+  return stripe;
+}
+
+export function isStripeEnabled(): boolean {
+  return !!env.STRIPE_SECRET_KEY;
+}

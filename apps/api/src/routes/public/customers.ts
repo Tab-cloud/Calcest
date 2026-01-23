@@ -1,59 +1,46 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { apiKeyAuth } from '@/middleware/auth.js';
-import { customerService } from '@/services/customer.service.js';
+import { apiKeyAuth } from '../../middleware/auth';
+import * as customerService from '../../services/customer.service';
+import { paginationSchema } from '../../utils/pagination';
 
 const customers = new Hono();
 
-// 应用认证中间件
-customers.use('*', apiKeyAuth);
+// Apply API key auth to all routes
+customers.use('/*', apiKeyAuth);
 
-/**
- * 创建客户
- */
-customers.post(
-  '/',
-  zValidator(
-    'json',
-    z.object({
-      email: z.string().email(),
-      name: z.string().optional(),
-      phone: z.string().optional(),
-      metadata: z.record(z.any()).optional(),
-    })
-  ),
-  async (c) => {
-    const project = c.get('project');
-    const body = c.req.valid('json');
+const createCustomerSchema = z.object({
+  email: z.string().email(),
+  name: z.string().optional(),
+  phone: z.string().optional(),
+  externalId: z.string().optional(),
+  metadata: z.record(z.unknown()).optional(),
+});
 
-    const customer = await customerService.createCustomer({
-      projectId: project.id,
-      ...body,
-    });
+// Create customer
+customers.post('/', async (c) => {
+  const project = c.get('project');
+  const body = await c.req.json();
+  const input = createCustomerSchema.parse(body);
 
-    return c.json({
-      success: true,
-      data: customer,
-    });
-  }
-);
+  const customer = await customerService.createCustomer({
+    projectId: project.id,
+    ...input,
+  });
 
-/**
- * 获取客户列表
- */
+  return c.json({
+    success: true,
+    data: customer,
+  }, 201);
+});
+
+// List customers
 customers.get('/', async (c) => {
   const project = c.get('project');
-  const page = parseInt(c.req.query('page') || '1');
-  const limit = parseInt(c.req.query('limit') || '20');
-  const search = c.req.query('search');
+  const query = c.req.query();
+  const params = paginationSchema.parse(query);
 
-  const result = await customerService.getCustomers({
-    projectId: project.id,
-    page,
-    limit,
-    search,
-  });
+  const result = await customerService.listCustomers(project.id, params);
 
   return c.json({
     success: true,
@@ -61,27 +48,12 @@ customers.get('/', async (c) => {
   });
 });
 
-/**
- * 获取客户详情
- */
+// Get customer by ID
 customers.get('/:id', async (c) => {
-  const id = c.req.param('id');
   const project = c.get('project');
+  const customerId = c.req.param('id');
 
-  const customer = await customerService.getCustomer(id);
-
-  // 验证客户是否属于该项目
-  if (customer.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Customer not found',
-        },
-      },
-      404
-    );
-  }
+  const customer = await customerService.getCustomerById(project.id, customerId);
 
   return c.json({
     success: true,
@@ -89,76 +61,37 @@ customers.get('/:id', async (c) => {
   });
 });
 
-/**
- * 更新客户
- */
-customers.put(
-  '/:id',
-  zValidator(
-    'json',
-    z.object({
-      email: z.string().email().optional(),
-      name: z.string().optional(),
-      phone: z.string().optional(),
-      metadata: z.record(z.any()).optional(),
-    })
-  ),
-  async (c) => {
-    const id = c.req.param('id');
-    const project = c.get('project');
-    const body = c.req.valid('json');
-
-    const customer = await customerService.getCustomer(id);
-
-    // 验证客户是否属于该项目
-    if (customer.projectId !== project.id) {
-      return c.json(
-        {
-          success: false,
-          error: {
-            message: 'Customer not found',
-          },
-        },
-        404
-      );
-    }
-
-    const updated = await customerService.updateCustomer(id, body);
-
-    return c.json({
-      success: true,
-      data: updated,
-    });
-  }
-);
-
-/**
- * 删除客户
- */
-customers.delete('/:id', async (c) => {
-  const id = c.req.param('id');
+// Update customer
+customers.patch('/:id', async (c) => {
   const project = c.get('project');
+  const customerId = c.req.param('id');
+  const body = await c.req.json();
 
-  const customer = await customerService.getCustomer(id);
+  const updateSchema = z.object({
+    name: z.string().optional(),
+    phone: z.string().optional(),
+    metadata: z.record(z.unknown()).optional(),
+  });
 
-  // 验证客户是否属于该项目
-  if (customer.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Customer not found',
-        },
-      },
-      404
-    );
-  }
-
-  await customerService.deleteCustomer(id);
+  const input = updateSchema.parse(body);
+  const customer = await customerService.updateCustomer(project.id, customerId, input);
 
   return c.json({
     success: true,
-    message: 'Customer deleted successfully',
+    data: customer,
+  });
+});
+
+// Delete customer
+customers.delete('/:id', async (c) => {
+  const project = c.get('project');
+  const customerId = c.req.param('id');
+
+  await customerService.deleteCustomer(project.id, customerId);
+
+  return c.json({
+    success: true,
+    message: 'Customer deleted',
   });
 });
 

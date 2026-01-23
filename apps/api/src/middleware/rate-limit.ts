@@ -1,52 +1,27 @@
 import { Context, Next } from 'hono';
-import { redis } from '@/config/index.js';
-import { env } from '@/config/index.js';
+import { checkRateLimit, env } from '../config';
+import { RateLimitError } from '../utils/error';
 
-/**
- * 限流中间件
- */
 export async function rateLimit(c: Context, next: Next) {
-  // 开发环境不启用限流
-  if (env.NODE_ENV === 'development') {
-    await next();
-    return;
-  }
+  const apiKey = c.req.header('X-API-Key');
+  const ip = c.req.header('X-Forwarded-For') || c.req.header('X-Real-IP') || 'unknown';
 
-  const identifier = c.req.header('X-API-Key') || c.req.header('x-forwarded-for') || 'unknown';
+  // Use API key if present, otherwise use IP
+  const identifier = apiKey || ip;
   const key = `rate_limit:${identifier}`;
 
-  try {
-    const current = await redis.incr(key);
+  const max = parseInt(env.RATE_LIMIT_MAX);
+  const windowMs = parseInt(env.RATE_LIMIT_WINDOW);
 
-    // 设置过期时间（1分钟）
-    if (current === 1) {
-      await redis.expire(key, 60);
-    }
+  const result = await checkRateLimit(key, max, windowMs);
 
-    // 获取限制
-    const max = parseInt(env.RATE_LIMIT_MAX);
+  c.res.headers.set('X-RateLimit-Limit', max.toString());
+  c.res.headers.set('X-RateLimit-Remaining', result.remaining.toString());
+  c.res.headers.set('X-RateLimit-Reset', new Date(result.resetAt).toISOString());
 
-    if (current > max) {
-      return c.json(
-        {
-          success: false,
-          error: {
-            message: 'Too many requests',
-            code: 'RATE_LIMIT_EXCEEDED',
-          },
-        },
-        429
-      );
-    }
-
-    // 添加限流响应头
-    c.header('X-RateLimit-Limit', max.toString());
-    c.header('X-RateLimit-Remaining', Math.max(0, max - current).toString());
-    c.header('X-RateLimit-Reset', (Math.floor(Date.now() / 1000) + 60).toString());
-
-    await next();
-  } catch (error) {
-    // Redis 出错时不阻塞请求
-    await next();
+  if (!result.allowed) {
+    throw new RateLimitError(Math.ceil((result.resetAt - Date.now()) / 1000));
   }
+
+  await next();
 }

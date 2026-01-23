@@ -1,72 +1,57 @@
 import { Hono } from 'hono';
-import { jwtAuth, requireRole } from '@/middleware/auth.js';
-import { prisma } from '@/config/database.js';
+import { prisma } from '../../config';
+import { adminAuth } from '../../middleware/admin-auth';
 
 const dashboard = new Hono();
 
-// 应用认证中间件
-dashboard.use('*', jwtAuth);
+dashboard.use('/*', adminAuth);
 
-/**
- * 获取概览统计
- */
+// Dashboard overview
 dashboard.get('/overview', async (c) => {
-  const adminUser = c.get('adminUser');
+  const now = new Date();
+  const startOfDay = new Date(now.setHours(0, 0, 0, 0));
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const startOfYear = new Date(now.getFullYear(), 0, 1);
 
-  // 获取时间范围（默认最近 30 天）
-  const endDate = new Date();
-  const startDate = new Date();
-  startDate.setDate(startDate.getDate() - 30);
-
-  // 并行查询各种统计数据
+  // Get various counts and totals
   const [
-    totalRevenue,
-    totalOrders,
     totalCustomers,
+    totalOrders,
+    todayOrders,
+    monthlyRevenue,
+    yearlyRevenue,
+    activeSubscriptions,
     pendingRefunds,
     recentOrders,
   ] = await Promise.all([
-    // 总收入
+    prisma.customer.count(),
+    prisma.order.count(),
+    prisma.order.count({
+      where: { createdAt: { gte: startOfDay } },
+    }),
     prisma.order.aggregate({
       where: {
         status: 'PAID',
-        paidAt: {
-          gte: startDate,
-          lte: endDate,
-        },
+        paidAt: { gte: startOfMonth },
       },
-      _sum: {
-        amount: true,
-      },
+      _sum: { amount: true },
     }),
-
-    // 总订单数
-    prisma.order.count({
+    prisma.order.aggregate({
       where: {
         status: 'PAID',
-        createdAt: {
-          gte: startDate,
-          lte: endDate,
-        },
+        paidAt: { gte: startOfYear },
       },
+      _sum: { amount: true },
     }),
-
-    // 总客户数
-    prisma.customer.count(),
-
-    // 待处理退款数
+    prisma.subscription.count({
+      where: { status: 'ACTIVE' },
+    }),
     prisma.refund.count({
-      where: {
-        status: 'PENDING',
-      },
+      where: { status: 'PENDING' },
     }),
-
-    // 最近订单
     prisma.order.findMany({
       take: 10,
-      orderBy: {
-        createdAt: 'desc',
-      },
+      orderBy: { createdAt: 'desc' },
       include: {
         customer: true,
         project: true,
@@ -74,108 +59,199 @@ dashboard.get('/overview', async (c) => {
     }),
   ]);
 
-  // 获取收入趋势（按天）
-  const revenueTrend = await getRevenueTrend(startDate, endDate);
-
   return c.json({
     success: true,
     data: {
-      totalRevenue: totalRevenue._sum.amount || 0,
-      totalOrders,
-      totalCustomers,
-      pendingRefunds,
-      revenueTrend,
-      recentOrders,
-    },
-  });
-});
-
-/**
- * 获取项目维度统计
- */
-dashboard.get('/project-stats', async (c) => {
-  const projects = await prisma.project.findMany({
-    where: {
-      status: 'ACTIVE',
-    },
-    include: {
-      _count: {
-        select: {
-          orders: true,
-          customers: true,
-          subscriptions: true,
-        },
+      stats: {
+        totalCustomers,
+        totalOrders,
+        todayOrders,
+        monthlyRevenue: Number(monthlyRevenue._sum.amount || 0),
+        yearlyRevenue: Number(yearlyRevenue._sum.amount || 0),
+        activeSubscriptions,
+        pendingRefunds,
       },
+      recentOrders: recentOrders.map((order) => ({
+        id: order.id,
+        orderNo: order.orderNo,
+        amount: Number(order.amount),
+        currency: order.currency,
+        status: order.status,
+        customerEmail: order.customer.email,
+        projectName: order.project.name,
+        createdAt: order.createdAt,
+      })),
     },
-  });
-
-  // 为每个项目计算总收入
-  const projectStats = await Promise.all(
-    projects.map(async (project) => {
-      const revenue = await prisma.order.aggregate({
-        where: {
-          projectId: project.id,
-          status: 'PAID',
-        },
-        _sum: {
-          amount: true,
-        },
-      });
-
-      return {
-        id: project.id,
-        name: project.name,
-        code: project.code,
-        revenue: revenue._sum.amount || 0,
-        orders: project._count.orders,
-        customers: project._count.customers,
-        subscriptions: project._count.subscriptions,
-      };
-    })
-  );
-
-  return c.json({
-    success: true,
-    data: projectStats,
   });
 });
 
-/**
- * 获取收入趋势
- */
-async function getRevenueTrend(startDate: Date, endDate: Date) {
+// Revenue chart data
+dashboard.get('/revenue-chart', async (c) => {
+  const period = c.req.query('period') || 'month';
+  const now = new Date();
+
+  let startDate: Date;
+  let groupBy: 'day' | 'month';
+
+  switch (period) {
+    case 'week':
+      startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      groupBy = 'day';
+      break;
+    case 'month':
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      groupBy = 'day';
+      break;
+    case 'year':
+      startDate = new Date(now.getFullYear(), 0, 1);
+      groupBy = 'month';
+      break;
+    default:
+      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+      groupBy = 'day';
+  }
+
   const orders = await prisma.order.findMany({
     where: {
       status: 'PAID',
-      paidAt: {
-        gte: startDate,
-        lte: endDate,
-      },
+      paidAt: { gte: startDate },
     },
     select: {
-      paidAt: true,
       amount: true,
+      paidAt: true,
     },
-    orderBy: {
-      paidAt: 'asc',
-    },
+    orderBy: { paidAt: 'asc' },
   });
 
-  // 按天分组统计
-  const trendMap = new Map<string, number>();
+  // Group by date
+  const revenueByDate = new Map<string, number>();
 
   orders.forEach((order) => {
-    if (order.paidAt) {
-      const date = order.paidAt.toISOString().split('T')[0];
-      trendMap.set(date, (trendMap.get(date) || 0) + Number(order.amount));
+    if (!order.paidAt) return;
+
+    let dateKey: string;
+    if (groupBy === 'day') {
+      dateKey = order.paidAt.toISOString().split('T')[0];
+    } else {
+      dateKey = `${order.paidAt.getFullYear()}-${String(order.paidAt.getMonth() + 1).padStart(2, '0')}`;
     }
+
+    const current = revenueByDate.get(dateKey) || 0;
+    revenueByDate.set(dateKey, current + Number(order.amount));
   });
 
-  // 转换为数组格式
-  return Array.from(trendMap.entries()).map(([date, amount]) => ({
+  const chartData = Array.from(revenueByDate.entries()).map(([date, revenue]) => ({
     date,
-    amount,
+    revenue,
   }));
-}
+
+  return c.json({
+    success: true,
+    data: chartData,
+  });
+});
+
+// List all projects
+dashboard.get('/projects', async (c) => {
+  const projects = await prisma.project.findMany({
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      name: true,
+      apiKey: true,
+      isActive: true,
+      createdAt: true,
+      _count: {
+        select: {
+          customers: true,
+          orders: true,
+        },
+      },
+    },
+  });
+
+  return c.json({
+    success: true,
+    data: projects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      apiKey: p.apiKey,
+      isActive: p.isActive,
+      createdAt: p.createdAt,
+      customerCount: p._count.customers,
+      orderCount: p._count.orders,
+    })),
+  });
+});
+
+// List all customers (cross-project)
+dashboard.get('/customers', async (c) => {
+  const page = parseInt(c.req.query('page') || '1');
+  const limit = parseInt(c.req.query('limit') || '20');
+
+  const [customers, total] = await Promise.all([
+    prisma.customer.findMany({
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        project: {
+          select: { name: true },
+        },
+      },
+    }),
+    prisma.customer.count(),
+  ]);
+
+  return c.json({
+    success: true,
+    data: customers,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  });
+});
+
+// List all orders (cross-project)
+dashboard.get('/orders', async (c) => {
+  const page = parseInt(c.req.query('page') || '1');
+  const limit = parseInt(c.req.query('limit') || '20');
+  const status = c.req.query('status');
+
+  const where = status ? { status: status as any } : {};
+
+  const [orders, total] = await Promise.all([
+    prisma.order.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        customer: true,
+        project: {
+          select: { name: true },
+        },
+      },
+    }),
+    prisma.order.count({ where }),
+  ]);
+
+  return c.json({
+    success: true,
+    data: orders.map((order) => ({
+      ...order,
+      amount: Number(order.amount),
+    })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  });
+});
 
 export default dashboard;

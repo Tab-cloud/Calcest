@@ -1,47 +1,73 @@
-import app from './routes/index.js';
-import { env } from './config/index.js';
-import { logger } from './utils/logger.js';
-import { prisma } from './config/database.js';
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { env, connectDatabase, prisma } from './config';
+import { requestLogger } from './middleware/logger';
+import { errorHandler } from './middleware/error';
+import { rateLimit } from './middleware/rate-limit';
+import { setupRoutes } from './routes';
+import { logger } from './utils/logger';
 
-const server = {
-  port: env.API_PORT,
-  hostname: '0.0.0.0',
+const app = new Hono();
+
+// Global middleware
+app.use('*', cors({
+  origin: '*',
+  allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
+  exposeHeaders: ['X-Request-Id', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],
+}));
+
+app.use('*', requestLogger);
+
+// Rate limiting (skip for webhooks)
+app.use('*', async (c, next) => {
+  if (c.req.path.startsWith('/v1/webhooks')) {
+    return next();
+  }
+  return rateLimit(c, next);
+});
+
+// Health check
+app.get('/health', (c) => {
+  return c.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Setup API routes
+setupRoutes(app);
+
+// Error handling
+app.onError(errorHandler);
+
+// 404 handler
+app.notFound((c) => {
+  return c.json({
+    success: false,
+    error: {
+      code: 'NOT_FOUND',
+      message: `Route ${c.req.method} ${c.req.path} not found`,
+    },
+  }, 404);
+});
+
+// Start server
+const port = parseInt(env.PORT);
+
+async function start() {
+  try {
+    await connectDatabase();
+    logger.info(`Server starting on port ${port}`);
+  } catch (error) {
+    logger.error('Failed to start server', error);
+    process.exit(1);
+  }
+}
+
+start();
+
+export default {
+  port,
   fetch: app.fetch,
 };
-
-logger.info({
-  message: 'Starting Calcest API server',
-  port: env.API_PORT,
-  env: env.NODE_ENV,
-});
-
-// 测试数据库连接
-prisma
-  .$connect()
-  .then(() => {
-    logger.info('Database connected successfully');
-  })
-  .catch((error) => {
-    logger.error('Failed to connect to database:', error);
-    process.exit(1);
-  });
-
-// 启动服务器
-Bun.serve(server);
-
-logger.info(`Server running on http://localhost:${env.API_PORT}`);
-
-// 优雅关闭
-process.on('SIGTERM', async () => {
-  logger.info('SIGTERM received, shutting down gracefully...');
-  await prisma.$disconnect();
-  process.exit(0);
-});
-
-process.on('SIGINT', async () => {
-  logger.info('SIGINT received, shutting down gracefully...');
-  await prisma.$disconnect();
-  process.exit(0);
-});
-
-export default app;

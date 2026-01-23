@@ -1,0 +1,3 @@
+[install]
+# 禁用 symlink，使用硬链接或复制
+symlink = false

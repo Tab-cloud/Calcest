@@ -1,189 +1,137 @@
-import { prisma } from '@/config/database.js';
-import { stripeService } from './stripe.service.js';
-import { NotFoundError, ConflictError } from '@/utils/error.js';
-import { generateApiKey, hashApiKey } from '@/utils/crypto.js';
+import { prisma } from '../config';
+import { NotFoundError, ConflictError } from '../utils/error';
+import { PaginationParams, createPaginatedResult, getPaginationArgs, getOrderByArgs } from '../utils/pagination';
+import type { Customer, Prisma } from '@prisma/client';
 
-/**
- * 客户服务
- */
-export class CustomerService {
-  /**
-   * 创建客户
-   */
-  async createCustomer(params: {
-    projectId: string;
-    email: string;
-    name?: string;
-    phone?: string;
-    metadata?: Record<string, any>;
-  }) {
-    // 检查邮箱是否已存在
-    const existing = await prisma.customer.findFirst({
-      where: {
-        projectId: params.projectId,
-        email: params.email,
-      },
-    });
-
-    if (existing) {
-      throw new ConflictError('Customer with this email already exists');
-    }
-
-    // 在 Stripe 中创建客户
-    const stripeCustomer = await stripeService.createCustomer({
-      email: params.email,
-      name: params.name,
-      metadata: {
-        projectId: params.projectId,
-        ...params.metadata,
-      },
-    });
-
-    // 在数据库中创建客户
-    const customer = await prisma.customer.create({
-      data: {
-        projectId: params.projectId,
-        stripeCustomerId: stripeCustomer.id,
-        email: params.email,
-        name: params.name,
-        phone: params.phone,
-        metadata: params.metadata,
-      },
-    });
-
-    return customer;
-  }
-
-  /**
-   * 获取客户详情
-   */
-  async getCustomer(id: string) {
-    const customer = await prisma.customer.findUnique({
-      where: { id },
-      include: {
-        orders: {
-          take: 10,
-          orderBy: { createdAt: 'desc' },
-        },
-        subscriptions: {
-          where: { status: 'ACTIVE' },
-        },
-      },
-    });
-
-    if (!customer) {
-      throw new NotFoundError('Customer not found');
-    }
-
-    return customer;
-  }
-
-  /**
-   * 获取客户列表
-   */
-  async getCustomers(params: {
-    projectId: string;
-    page?: number;
-    limit?: number;
-    search?: string;
-  }) {
-    const { skip, take, page, limit } = this.parsePagination(params);
-
-    const where: any = {
-      projectId: params.projectId,
-    };
-
-    if (params.search) {
-      where.OR = [
-        { email: { contains: params.search, mode: 'insensitive' } },
-        { name: { contains: params.search, mode: 'insensitive' } },
-      ];
-    }
-
-    const [customers, total] = await Promise.all([
-      prisma.customer.findMany({
-        where,
-        skip,
-        take,
-        orderBy: { createdAt: 'desc' },
-      }),
-      prisma.customer.count({ where }),
-    ]);
-
-    return {
-      data: customers,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-        hasNext: page * limit < total,
-        hasPrev: page > 1,
-      },
-    };
-  }
-
-  /**
-   * 更新客户
-   */
-  async updateCustomer(id: string, params: {
-    email?: string;
-    name?: string;
-    phone?: string;
-    metadata?: Record<string, any>;
-  }) {
-    const customer = await prisma.customer.findUnique({
-      where: { id },
-    });
-
-    if (!customer) {
-      throw new NotFoundError('Customer not found');
-    }
-
-    // 更新 Stripe 客户
-    if (params.email || params.name) {
-      await stripeService.getCustomer(customer.stripeCustomerId);
-      // TODO: 调用 Stripe API 更新客户
-    }
-
-    // 更新数据库
-    const updated = await prisma.customer.update({
-      where: { id },
-      data: params,
-    });
-
-    return updated;
-  }
-
-  /**
-   * 删除客户
-   */
-  async deleteCustomer(id: string) {
-    const customer = await prisma.customer.findUnique({
-      where: { id },
-    });
-
-    if (!customer) {
-      throw new NotFoundError('Customer not found');
-    }
-
-    await prisma.customer.delete({
-      where: { id },
-    });
-
-    return { success: true };
-  }
-
-  /**
-   * 解析分页参数
-   */
-  private parsePagination(params: { page?: number; limit?: number }) {
-    const page = Math.max(1, params.page || 1);
-    const limit = Math.min(100, Math.max(1, params.limit || 20));
-    const skip = (page - 1) * limit;
-
-    return { skip, take: limit, page, limit };
-  }
+export interface CreateCustomerInput {
+  projectId: string;
+  email: string;
+  name?: string;
+  phone?: string;
+  externalId?: string;
+  metadata?: Record<string, unknown>;
 }
 
-export const customerService = new CustomerService();
+export interface UpdateCustomerInput {
+  name?: string;
+  phone?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export async function createCustomer(input: CreateCustomerInput): Promise<Customer> {
+  // Check for existing customer with same email
+  const existing = await prisma.customer.findUnique({
+    where: {
+      projectId_email: {
+        projectId: input.projectId,
+        email: input.email,
+      },
+    },
+  });
+
+  if (existing) {
+    throw new ConflictError(`Customer with email '${input.email}' already exists`);
+  }
+
+  // Check for duplicate externalId if provided
+  if (input.externalId) {
+    const existingExternal = await prisma.customer.findUnique({
+      where: {
+        projectId_externalId: {
+          projectId: input.projectId,
+          externalId: input.externalId,
+        },
+      },
+    });
+
+    if (existingExternal) {
+      throw new ConflictError(`Customer with externalId '${input.externalId}' already exists`);
+    }
+  }
+
+  return prisma.customer.create({
+    data: {
+      projectId: input.projectId,
+      email: input.email,
+      name: input.name,
+      phone: input.phone,
+      externalId: input.externalId,
+      metadata: input.metadata as Prisma.InputJsonValue,
+    },
+  });
+}
+
+export async function getCustomerById(projectId: string, customerId: string): Promise<Customer> {
+  const customer = await prisma.customer.findFirst({
+    where: {
+      id: customerId,
+      projectId,
+    },
+  });
+
+  if (!customer) {
+    throw new NotFoundError('Customer', customerId);
+  }
+
+  return customer;
+}
+
+export async function getCustomerByEmail(projectId: string, email: string): Promise<Customer | null> {
+  return prisma.customer.findUnique({
+    where: {
+      projectId_email: {
+        projectId,
+        email,
+      },
+    },
+  });
+}
+
+export async function getCustomerByExternalId(projectId: string, externalId: string): Promise<Customer | null> {
+  return prisma.customer.findUnique({
+    where: {
+      projectId_externalId: {
+        projectId,
+        externalId,
+      },
+    },
+  });
+}
+
+export async function listCustomers(projectId: string, params: PaginationParams) {
+  const [customers, total] = await Promise.all([
+    prisma.customer.findMany({
+      where: { projectId },
+      ...getPaginationArgs(params),
+      orderBy: getOrderByArgs(params),
+    }),
+    prisma.customer.count({ where: { projectId } }),
+  ]);
+
+  return createPaginatedResult(customers, total, params);
+}
+
+export async function updateCustomer(
+  projectId: string,
+  customerId: string,
+  input: UpdateCustomerInput
+): Promise<Customer> {
+  await getCustomerById(projectId, customerId);
+
+  return prisma.customer.update({
+    where: { id: customerId },
+    data: {
+      name: input.name,
+      phone: input.phone,
+      metadata: input.metadata as Prisma.InputJsonValue,
+    },
+  });
+}
+
+export async function deleteCustomer(projectId: string, customerId: string): Promise<void> {
+  await getCustomerById(projectId, customerId);
+
+  await prisma.customer.delete({
+    where: { id: customerId },
+  });
+}

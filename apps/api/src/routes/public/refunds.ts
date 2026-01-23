@@ -1,62 +1,52 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { apiKeyAuth } from '@/middleware/auth.js';
-import { refundService } from '@/services/refund.service.js';
+import { apiKeyAuth } from '../../middleware/auth';
+import * as refundService from '../../services/refund.service';
+import { paginationSchema } from '../../utils/pagination';
 
 const refunds = new Hono();
 
-// 应用认证中间件
-refunds.use('*', apiKeyAuth);
+refunds.use('/*', apiKeyAuth);
 
-/**
- * 创建退款申请
- */
-refunds.post(
-  '/',
-  zValidator(
-    'json',
-    z.object({
-      order_id: z.string().uuid(),
-      amount: z.number().positive().optional(),
-      reason: z.string().optional(),
-      metadata: z.record(z.any()).optional(),
-    })
-  ),
-  async (c) => {
-    const project = c.get('project');
-    const body = c.req.valid('json');
+const createRefundSchema = z.object({
+  orderId: z.string().uuid(),
+  amount: z.number().positive(),
+  reason: z.string().optional(),
+  metadata: z.record(z.unknown()).optional(),
+});
 
-    const refund = await refundService.createRefund({
-      projectId: project.id,
-      orderId: body.order_id,
-      amount: body.amount,
-      reason: body.reason,
-      metadata: body.metadata,
-    });
+// Create refund
+refunds.post('/', async (c) => {
+  const project = c.get('project');
+  const body = await c.req.json();
+  const input = createRefundSchema.parse(body);
 
-    return c.json({
-      success: true,
-      data: refund,
-    });
-  }
-);
+  const refund = await refundService.createRefund({
+    projectId: project.id,
+    ...input,
+  });
 
-/**
- * 获取退款列表
- */
+  return c.json({
+    success: true,
+    data: refund,
+  }, 201);
+});
+
+// List refunds
 refunds.get('/', async (c) => {
   const project = c.get('project');
-  const status = c.req.query('status');
-  const page = parseInt(c.req.query('page') || '1');
-  const limit = parseInt(c.req.query('limit') || '20');
+  const query = c.req.query();
+  const params = paginationSchema.parse(query);
 
-  const result = await refundService.getRefunds({
-    projectId: project.id,
-    status,
-    page,
-    limit,
-  });
+  const filters = {
+    status: query.status as any,
+    customerId: query.customerId,
+    orderId: query.orderId,
+    startDate: query.startDate ? new Date(query.startDate) : undefined,
+    endDate: query.endDate ? new Date(query.endDate) : undefined,
+  };
+
+  const result = await refundService.listRefunds(project.id, params, filters);
 
   return c.json({
     success: true,
@@ -64,27 +54,12 @@ refunds.get('/', async (c) => {
   });
 });
 
-/**
- * 获取退款详情
- */
+// Get refund by ID
 refunds.get('/:id', async (c) => {
-  const id = c.req.param('id');
   const project = c.get('project');
+  const refundId = c.req.param('id');
 
-  const refund = await refundService.getRefund(id);
-
-  // 验证退款是否属于该项目
-  if (refund.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Refund not found',
-        },
-      },
-      404
-    );
-  }
+  const refund = await refundService.getRefundById(project.id, refundId);
 
   return c.json({
     success: true,

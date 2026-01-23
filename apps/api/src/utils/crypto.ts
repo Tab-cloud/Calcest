@@ -1,71 +1,80 @@
-import { createHash, randomBytes, createCipheriv, createDecipheriv } from 'crypto';
-import { env } from '@/config/index.js';
+import bcrypt from 'bcryptjs';
+import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 
-/**
- * 生成哈希值
- */
-export function hash(input: string, algorithm: string = 'sha256'): string {
-  return createHash(algorithm).update(input).digest('hex');
+const SALT_ROUNDS = 12;
+const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
+const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'calcest32charencryptionkey123456';
+
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, SALT_ROUNDS);
 }
 
-/**
- * 生成随机字符串
- */
-export function randomString(length: number = 32): string {
-  return randomBytes(length).toString('base64').slice(0, length);
+export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+  return bcrypt.compare(password, hash);
 }
 
-/**
- * 生成 API Key
- */
 export function generateApiKey(): string {
-  const prefix = 'ck_';
-  const key = randomBytes(32).toString('base64').replace(/[+/=]/g, '').slice(0, 32);
-  return `${prefix}${key}`;
+  return `pk_${generateRandomString(32)}`;
 }
 
-/**
- * 哈希 API Key（用于存储）
- */
-export function hashApiKey(apiKey: string): string {
-  return hash(`${env.API_KEY_SALT}${apiKey}`);
+export function generateSecretKey(): string {
+  return `sk_${generateRandomString(32)}`;
 }
 
-/**
- * 验证 API Key
- */
-export function verifyApiKey(apiKey: string, hashedKey: string): boolean {
-  return hashApiKey(apiKey) === hashedKey;
+export function generateRandomString(length: number): string {
+  return crypto.randomBytes(length).toString('base64url').slice(0, length);
 }
 
-/**
- * 加密数据（需要 ENCRYPTION_KEY）
- */
+export function generateUUID(): string {
+  return uuidv4();
+}
+
+export function generateOrderNo(): string {
+  const timestamp = Date.now().toString(36).toUpperCase();
+  const random = generateRandomString(6).toUpperCase();
+  return `ORD-${timestamp}-${random}`;
+}
+
+export function generateInvoiceNo(): string {
+  const timestamp = Date.now().toString(36).toUpperCase();
+  const random = generateRandomString(6).toUpperCase();
+  return `INV-${timestamp}-${random}`;
+}
+
+export function generateRefundNo(): string {
+  const timestamp = Date.now().toString(36).toUpperCase();
+  const random = generateRandomString(6).toUpperCase();
+  return `REF-${timestamp}-${random}`;
+}
+
+// Encrypt sensitive data
 export function encrypt(text: string): string {
-  if (!env.ENCRYPTION_KEY) {
-    throw new Error('ENCRYPTION_KEY is not configured');
-  }
+  const iv = crypto.randomBytes(16);
+  const key = crypto.scryptSync(ENCRYPTION_KEY, 'salt', 32);
+  const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, key, iv);
 
-  const iv = randomBytes(16);
-  const cipher = createCipheriv('aes-256-cbc', Buffer.from(env.ENCRYPTION_KEY), iv);
   let encrypted = cipher.update(text, 'utf8', 'hex');
   encrypted += cipher.final('hex');
-  return `${iv.toString('hex')}:${encrypted}`;
+
+  const authTag = cipher.getAuthTag();
+
+  return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`;
 }
 
-/**
- * 解密数据
- */
+// Decrypt sensitive data
 export function decrypt(encryptedText: string): string {
-  if (!env.ENCRYPTION_KEY) {
-    throw new Error('ENCRYPTION_KEY is not configured');
-  }
+  const [ivHex, authTagHex, encrypted] = encryptedText.split(':');
 
-  const parts = encryptedText.split(':');
-  const iv = Buffer.from(parts[0], 'hex');
-  const encrypted = parts[1];
-  const decipher = createDecipheriv('aes-256-cbc', Buffer.from(env.ENCRYPTION_KEY), iv);
+  const iv = Buffer.from(ivHex, 'hex');
+  const authTag = Buffer.from(authTagHex, 'hex');
+  const key = crypto.scryptSync(ENCRYPTION_KEY, 'salt', 32);
+
+  const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, key, iv);
+  decipher.setAuthTag(authTag);
+
   let decrypted = decipher.update(encrypted, 'hex', 'utf8');
   decrypted += decipher.final('utf8');
+
   return decrypted;
 }

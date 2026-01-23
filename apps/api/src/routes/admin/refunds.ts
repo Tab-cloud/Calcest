@@ -1,123 +1,325 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
-import { z } from 'zod';
-import { jwtAuth, requireRole } from '@/middleware/auth.js';
-import { refundService } from '@/services/refund.service.js';
+import { prisma } from '../../config';
+import { adminAuth } from '../../middleware/admin-auth';
+import { NotFoundError, BadRequestError } from '../../utils/error';
+import { generateRefundNo } from '../../utils/crypto';
 
 const refunds = new Hono();
 
-// 应用认证和权限中间件
-refunds.use('*', jwtAuth);
-refunds.use('*', requireRole('ADMIN', 'ACCOUNTANT'));
+refunds.use('/*', adminAuth);
 
-/**
- * 获取待处理的退款列表
- */
-refunds.get('/pending', async (c) => {
-  const adminUser = c.get('adminUser');
-
-  const result = await refundService.getRefunds({
-    projectId: '', // 管理员可以查看所有项目的退款
-    status: 'PENDING',
-    page: 1,
-    limit: 100,
-  });
-
-  return c.json({
-    success: true,
-    data: result.data,
-  });
-});
-
-/**
- * 获取所有退款列表
- */
+// List all refunds
 refunds.get('/', async (c) => {
-  const status = c.req.query('status');
   const page = parseInt(c.req.query('page') || '1');
   const limit = parseInt(c.req.query('limit') || '20');
-  const projectId = c.req.query('project_id');
+  const status = c.req.query('status');
 
-  // TODO: 如果指定了项目 ID，验证管理员是否有权限
+  const where = status ? { status: status as any } : {};
 
-  const result = await refundService.getRefunds({
-    projectId: projectId || '',
-    status,
-    page,
-    limit,
-  });
+  const [refundsList, total] = await Promise.all([
+    prisma.refund.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        customer: true,
+        order: true,
+        project: {
+          select: { name: true },
+        },
+      },
+    }),
+    prisma.refund.count({ where }),
+  ]);
 
   return c.json({
     success: true,
-    ...result,
+    data: refundsList.map((refund) => ({
+      ...refund,
+      amount: Number(refund.amount),
+      order: {
+        ...refund.order,
+        amount: Number(refund.order.amount),
+      },
+    })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
   });
 });
 
-/**
- * 获取退款详情
- */
+// Get refund details
 refunds.get('/:id', async (c) => {
-  const id = c.req.param('id');
+  const refundId = c.req.param('id');
 
-  const refund = await refundService.getRefund(id);
+  const refund = await prisma.refund.findUnique({
+    where: { id: refundId },
+    include: {
+      customer: true,
+      order: {
+        include: {
+          product: true,
+        },
+      },
+      project: true,
+    },
+  });
+
+  if (!refund) {
+    throw new NotFoundError('Refund', refundId);
+  }
 
   return c.json({
     success: true,
-    data: refund,
+    data: {
+      ...refund,
+      amount: Number(refund.amount),
+      order: {
+        ...refund.order,
+        amount: Number(refund.order.amount),
+      },
+    },
   });
 });
 
-/**
- * 批准退款
- */
-refunds.post(
-  '/:id/approve',
-  zValidator(
-    'json',
-    z.object({
-      notes: z.string().optional(),
-    })
-  ),
-  async (c) => {
-    const id = c.req.param('id');
-    const adminUser = c.get('adminUser');
-    const body = c.req.valid('json');
+// Process refund (admin action)
+refunds.post('/:id/process', async (c) => {
+  const refundId = c.req.param('id');
+  const adminUser = c.get('adminUser');
 
-    const refund = await refundService.approveRefund(
-      id,
-      adminUser.email,
-      body.notes
+  const refund = await prisma.refund.findUnique({
+    where: { id: refundId },
+    include: { order: true },
+  });
+
+  if (!refund) {
+    throw new NotFoundError('Refund', refundId);
+  }
+
+  if (refund.status !== 'PENDING') {
+    throw new BadRequestError(`Cannot process refund with status '${refund.status}'`);
+  }
+
+  // Update refund status
+  const updatedRefund = await prisma.refund.update({
+    where: { id: refundId },
+    data: {
+      status: 'SUCCEEDED',
+      processedAt: new Date(),
+    },
+  });
+
+  // Update order status
+  const order = await prisma.order.findUnique({
+    where: { id: refund.orderId },
+    include: { refunds: true },
+  });
+
+  if (order) {
+    const totalRefunded = order.refunds
+      .filter((r) => r.status === 'SUCCEEDED' || r.id === refundId)
+      .reduce((sum, r) => sum + Number(r.amount), 0);
+
+    const newStatus =
+      totalRefunded >= Number(order.amount) ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
+
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { status: newStatus },
+    });
+  }
+
+  // Create transaction record
+  await prisma.transaction.create({
+    data: {
+      projectId: refund.projectId,
+      customerId: refund.customerId,
+      orderId: refund.orderId,
+      type: 'REFUND',
+      amount: -Number(refund.amount),
+      currency: refund.currency,
+      description: `Refund ${refund.refundNo} processed`,
+    },
+  });
+
+  // Create audit log
+  await prisma.auditLog.create({
+    data: {
+      adminUserId: adminUser.id,
+      action: 'PROCESS_REFUND',
+      resource: 'refund',
+      resourceId: refundId,
+      details: {
+        refundNo: refund.refundNo,
+        amount: Number(refund.amount),
+      },
+    },
+  });
+
+  return c.json({
+    success: true,
+    data: {
+      ...updatedRefund,
+      amount: Number(updatedRefund.amount),
+    },
+  });
+});
+
+// Reject refund
+refunds.post('/:id/reject', async (c) => {
+  const refundId = c.req.param('id');
+  const adminUser = c.get('adminUser');
+  const body = await c.req.json().catch(() => ({}));
+
+  const refund = await prisma.refund.findUnique({
+    where: { id: refundId },
+  });
+
+  if (!refund) {
+    throw new NotFoundError('Refund', refundId);
+  }
+
+  if (refund.status !== 'PENDING') {
+    throw new BadRequestError(`Cannot reject refund with status '${refund.status}'`);
+  }
+
+  const updatedRefund = await prisma.refund.update({
+    where: { id: refundId },
+    data: {
+      status: 'CANCELED',
+      metadata: {
+        ...(refund.metadata as object || {}),
+        rejectionReason: body.reason || 'Rejected by admin',
+      },
+    },
+  });
+
+  // Create audit log
+  await prisma.auditLog.create({
+    data: {
+      adminUserId: adminUser.id,
+      action: 'REJECT_REFUND',
+      resource: 'refund',
+      resourceId: refundId,
+      details: {
+        refundNo: refund.refundNo,
+        reason: body.reason,
+      },
+    },
+  });
+
+  return c.json({
+    success: true,
+    data: {
+      ...updatedRefund,
+      amount: Number(updatedRefund.amount),
+    },
+  });
+});
+
+// Create manual refund (admin initiated)
+refunds.post('/', async (c) => {
+  const adminUser = c.get('adminUser');
+  const body = await c.req.json();
+
+  const { orderId, amount, reason } = body;
+
+  if (!orderId || !amount) {
+    throw new BadRequestError('orderId and amount are required');
+  }
+
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { refunds: true },
+  });
+
+  if (!order) {
+    throw new NotFoundError('Order', orderId);
+  }
+
+  if (!['PAID', 'PARTIALLY_REFUNDED'].includes(order.status)) {
+    throw new BadRequestError(`Cannot refund order with status '${order.status}'`);
+  }
+
+  const totalRefunded = order.refunds
+    .filter((r) => r.status === 'SUCCEEDED')
+    .reduce((sum, r) => sum + Number(r.amount), 0);
+
+  const availableForRefund = Number(order.amount) - totalRefunded;
+
+  if (amount > availableForRefund) {
+    throw new BadRequestError(
+      `Refund amount (${amount}) exceeds available amount (${availableForRefund})`
     );
-
-    return c.json({
-      success: true,
-      data: refund,
-    });
   }
-);
 
-/**
- * 拒绝退款
- */
-refunds.post(
-  '/:id/reject',
-  zValidator(
-    'json',
-    z.object({
-      reason: z.string().min(1),
-    })
-  ),
-  async (c) => {
-    const id = c.req.param('id');
-    const body = c.req.valid('json');
+  const refund = await prisma.refund.create({
+    data: {
+      projectId: order.projectId,
+      customerId: order.customerId,
+      orderId: order.id,
+      refundNo: generateRefundNo(),
+      amount,
+      currency: order.currency,
+      reason: reason || 'Admin initiated refund',
+      status: 'SUCCEEDED',
+      processedAt: new Date(),
+      metadata: {
+        initiatedBy: adminUser.id,
+      },
+    },
+  });
 
-    const refund = await refundService.rejectRefund(id, body.reason);
+  // Update order status
+  const newTotalRefunded = totalRefunded + amount;
+  const newStatus =
+    newTotalRefunded >= Number(order.amount) ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
 
-    return c.json({
-      success: true,
-      data: refund,
-    });
-  }
-);
+  await prisma.order.update({
+    where: { id: order.id },
+    data: { status: newStatus },
+  });
+
+  // Create transaction record
+  await prisma.transaction.create({
+    data: {
+      projectId: order.projectId,
+      customerId: order.customerId,
+      orderId: order.id,
+      type: 'REFUND',
+      amount: -amount,
+      currency: order.currency,
+      description: `Manual refund ${refund.refundNo}`,
+    },
+  });
+
+  // Create audit log
+  await prisma.auditLog.create({
+    data: {
+      adminUserId: adminUser.id,
+      action: 'CREATE_MANUAL_REFUND',
+      resource: 'refund',
+      resourceId: refund.id,
+      details: {
+        refundNo: refund.refundNo,
+        orderId: order.id,
+        amount,
+        reason,
+      },
+    },
+  });
+
+  return c.json({
+    success: true,
+    data: {
+      ...refund,
+      amount: Number(refund.amount),
+    },
+  }, 201);
+});
 
 export default refunds;

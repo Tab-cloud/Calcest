@@ -1,86 +1,39 @@
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
-import { logger as pinoLogger } from 'hono/logger';
-import { errorHandler } from '@/middleware/error.js';
-import { requestLogger } from '@/middleware/logger.js';
-import { rateLimit } from '@/middleware/rate-limit.js';
 
-// 导入公共 API 路由
-import customers from './public/customers.js';
-import payments from './public/payments.js';
-import subscriptions from './public/subscriptions.js';
-import invoices from './public/invoices.js';
-import refunds from './public/refunds.js';
-import webhooks from './public/webhooks.js';
+// Public API routes
+import customers from './public/customers';
+import payments from './public/payments';
+import subscriptions from './public/subscriptions';
+import invoices from './public/invoices';
+import refunds from './public/refunds';
+import webhooks from './public/webhooks';
 
-// 导入管理 API 路由
-import auth from './admin/auth.js';
-import dashboard from './admin/dashboard.js';
-import adminRefunds from './admin/refunds.js';
+// Admin routes
+import adminAuth from './admin/auth';
+import adminDashboard from './admin/dashboard';
+import adminOrders from './admin/orders';
+import adminRefunds from './admin/refunds';
+import adminSettings from './admin/settings';
 
-const app = new Hono();
+export function setupRoutes(app: Hono) {
+  // Public API routes (v1)
+  const v1 = new Hono();
+  v1.route('/customers', customers);
+  v1.route('/payments', payments);
+  v1.route('/subscriptions', subscriptions);
+  v1.route('/invoices', invoices);
+  v1.route('/refunds', refunds);
+  v1.route('/webhooks', webhooks);
 
-// 全局中间件
-app.use('*', rateLimit);
-app.use(
-  '*',
-  cors({
-    origin: '*',
-    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
-  })
-);
-app.use('*', pinoLogger());
-app.use('*', requestLogger);
-app.use('*', errorHandler);
+  app.route('/v1', v1);
 
-// 健康检查
-app.get('/', (c) => {
-  return c.json({
-    name: 'Calcest API',
-    version: '1.0.0',
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-  });
-});
+  // Admin routes
+  const admin = new Hono();
+  admin.route('/auth', adminAuth);
+  admin.route('/dashboard', adminDashboard);
+  admin.route('/orders', adminOrders);
+  admin.route('/refunds', adminRefunds);
+  admin.route('/settings', adminSettings);
 
-app.get('/health', (c) => {
-  return c.json({
-    status: 'ok',
-  });
-});
-
-// API 路由
-const api = new Hono();
-const adminApi = new Hono();
-
-// 公共 API 路由
-api.route('/customers', customers);
-api.route('/payments', payments);
-api.route('/subscriptions', subscriptions);
-api.route('/invoices', invoices);
-api.route('/refunds', refunds);
-api.route('/webhooks', webhooks);
-
-// 管理 API 路由
-adminApi.route('/auth', auth);
-adminApi.route('/dashboard', dashboard);
-adminApi.route('/refunds', adminRefunds);
-
-app.route('/v1', api);
-app.route('/admin', adminApi);
-
-// 404 处理
-app.notFound((c) => {
-  return c.json(
-    {
-      success: false,
-      error: {
-        message: 'Not found',
-      },
-    },
-    404
-  );
-});
-
-export default app;
+  app.route('/admin', admin);
+}

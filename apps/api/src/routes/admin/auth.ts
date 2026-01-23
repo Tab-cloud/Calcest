@@ -1,92 +1,74 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { prisma } from '@/config/database.js';
-import { UnauthorizedError, NotFoundError } from '@/utils/error.js';
-import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
-import { env } from '@/config/index.js';
-import { jwtAuth } from '@/middleware/auth.js';
+import { prisma } from '../../config';
+import { adminAuth, generateToken } from '../../middleware/admin-auth';
+import { verifyPassword } from '../../utils/crypto';
+import { UnauthorizedError } from '../../utils/error';
 
 const auth = new Hono();
 
-/**
- * 管理员登录
- */
-auth.post(
-  '/login',
-  zValidator(
-    'json',
-    z.object({
-      email: z.string().email(),
-      password: z.string().min(6),
-    })
-  ),
-  async (c) => {
-    const body = c.req.valid('json');
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(6),
+});
 
-    // 查找管理员用户
-    const adminUser = await prisma.adminUser.findUnique({
-      where: {
-        email: body.email,
-      },
-    });
+// Login
+auth.post('/login', async (c) => {
+  const body = await c.req.json();
+  const { email, password } = loginSchema.parse(body);
 
-    if (!adminUser) {
-      throw new UnauthorizedError('Invalid credentials');
-    }
+  const adminUser = await prisma.adminUser.findUnique({
+    where: { email },
+  });
 
-    if (adminUser.status !== 'ACTIVE') {
-      throw new UnauthorizedError('Account is inactive');
-    }
+  if (!adminUser) {
+    throw new UnauthorizedError('Invalid email or password');
+  }
 
-    // 验证密码
-    const isValidPassword = await bcrypt.compare(body.password, adminUser.passwordHash);
+  if (!adminUser.isActive) {
+    throw new UnauthorizedError('Account is disabled');
+  }
 
-    if (!isValidPassword) {
-      throw new UnauthorizedError('Invalid credentials');
-    }
+  const isValid = await verifyPassword(password, adminUser.passwordHash);
+  if (!isValid) {
+    throw new UnauthorizedError('Invalid email or password');
+  }
 
-    // 生成 JWT Token
-    const token = jwt.sign(
-      {
-        adminUserId: adminUser.id,
+  // Update last login
+  await prisma.adminUser.update({
+    where: { id: adminUser.id },
+    data: { lastLoginAt: new Date() },
+  });
+
+  // Create audit log
+  await prisma.auditLog.create({
+    data: {
+      adminUserId: adminUser.id,
+      action: 'LOGIN',
+      resource: 'admin_user',
+      resourceId: adminUser.id,
+      ipAddress: c.req.header('X-Forwarded-For') || c.req.header('X-Real-IP'),
+    },
+  });
+
+  const token = generateToken(adminUser);
+
+  return c.json({
+    success: true,
+    data: {
+      token,
+      user: {
+        id: adminUser.id,
         email: adminUser.email,
+        name: adminUser.name,
         role: adminUser.role,
       },
-      env.JWT_SECRET,
-      {
-        expiresIn: env.JWT_EXPIRES_IN,
-      }
-    );
+    },
+  });
+});
 
-    // 更新最后登录时间
-    await prisma.adminUser.update({
-      where: { id: adminUser.id },
-      data: {
-        lastLoginAt: new Date(),
-      },
-    });
-
-    return c.json({
-      success: true,
-      data: {
-        token,
-        user: {
-          id: adminUser.id,
-          email: adminUser.email,
-          name: adminUser.name,
-          role: adminUser.role,
-        },
-      },
-    });
-  }
-);
-
-/**
- * 获取当前用户信息
- */
-auth.get('/me', jwtAuth, async (c) => {
+// Get current user
+auth.get('/me', adminAuth, async (c) => {
   const adminUser = c.get('adminUser');
 
   return c.json({
@@ -96,17 +78,49 @@ auth.get('/me', jwtAuth, async (c) => {
       email: adminUser.email,
       name: adminUser.name,
       role: adminUser.role,
+      lastLoginAt: adminUser.lastLoginAt,
     },
   });
 });
 
-/**
- * 登出（客户端删除 Token 即可）
- */
-auth.post('/logout', async (c) => {
+// Change password
+auth.post('/change-password', adminAuth, async (c) => {
+  const adminUser = c.get('adminUser');
+  const body = await c.req.json();
+
+  const schema = z.object({
+    currentPassword: z.string(),
+    newPassword: z.string().min(6),
+  });
+
+  const { currentPassword, newPassword } = schema.parse(body);
+
+  const isValid = await verifyPassword(currentPassword, adminUser.passwordHash);
+  if (!isValid) {
+    throw new UnauthorizedError('Current password is incorrect');
+  }
+
+  const { hashPassword } = await import('../../utils/crypto');
+  const passwordHash = await hashPassword(newPassword);
+
+  await prisma.adminUser.update({
+    where: { id: adminUser.id },
+    data: { passwordHash },
+  });
+
+  // Create audit log
+  await prisma.auditLog.create({
+    data: {
+      adminUserId: adminUser.id,
+      action: 'CHANGE_PASSWORD',
+      resource: 'admin_user',
+      resourceId: adminUser.id,
+    },
+  });
+
   return c.json({
     success: true,
-    message: 'Logged out successfully',
+    message: 'Password changed successfully',
   });
 });
 

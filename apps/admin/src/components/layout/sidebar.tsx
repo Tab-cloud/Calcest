@@ -1,180 +1,137 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { cn } from '@/lib/utils';
+import {
+  LayoutDashboard,
+  ShoppingCart,
+  Users,
+  CreditCard,
+  FileText,
+  RefreshCcw,
+  BarChart3,
+  FolderKanban,
+  Settings,
+  LogOut,
+  BookOpen,
+} from 'lucide-react';
 
-interface SidebarProps {
-  isOpen: boolean;
-  onClose: () => void;
+// Website Logo
+function Logo({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 1024 1024"
+      fill="#FFD700"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path d="M871.994368 306.935808l0 0.059392c6.473728-13.664256 10.25024-27.930624 10.25024-42.556416l0-61.37856c0-101.658624-164.895744-184.136704-368.272384-184.136704-203.377664 0-368.273408 82.47808-368.273408 184.136704 0-5.035008 0.719872-9.951232 1.497088-14.865408-76.06272 33.687552-124.254208 82.838528-124.254208 137.622528l0 61.37856c0 56.942592 51.7888 107.83232 133.00736 141.579264l0 0c-6.473728 13.666304-10.25024 27.931648-10.25024 42.55744l0 61.37856c0 21.578752 7.79264 42.1376 21.458944 61.37856-13.666304 19.24096-21.458944 39.799808-21.458944 61.37856l0 61.37856c0 101.658624 164.895744 184.13568 368.273408 184.13568 203.375616 0 368.272384-82.477056 368.272384-184.13568l0-61.37856c0-21.938176-8.091648-42.857472-22.1184-62.338048-0.119808 0.119808-0.238592 0.300032-0.359424 0.41984 10.308608-14.625792 18.40128-29.850624 20.978688-45.974528 76.06272-33.74592 124.255232-82.837504 124.255232-137.622528l0-61.37856C1005.001728 391.631872 953.213952 340.682752 871.994368 306.935808zM513.972224 49.611776c198.941696 0 337.583104 80.859136 337.583104 153.447424 0 72.528896-138.641408 153.447424-337.583104 153.447424-198.943744 0-337.584128-80.918528-337.584128-153.447424C176.388096 130.471936 315.02848 49.611776 513.972224 49.611776zM53.630976 325.817344c0-35.84512 33.985536-73.546752 92.06784-102.677504l0 41.298944c0 101.658624 164.895744 184.136704 368.273408 184.136704 30.390272 0 59.758592-2.03776 87.99232-5.51424-56.285184 21.638144-127.792128 36.20352-210.750464 36.20352C192.27136 479.263744 53.630976 398.34624 53.630976 325.817344zM851.555328 755.469312c0 72.52992-138.641408 153.447424-337.583104 153.447424-198.943744 0-337.584128-80.917504-337.584128-153.447424 0-12.048384 5.154816-24.275968 12.407808-36.383744-0.060416-0.060416-0.180224-0.180224-0.239616-0.299008 61.7984 58.320896 184.316928 98.062336 325.415936 98.062336 141.277184 0 263.196672-40.040448 324.876288-98.482176-0.060416 0.060416-0.060416 0.060416-0.119808 0.119808C846.280704 730.774528 851.555328 743.181312 851.555328 755.469312zM724.842496 688.576512c-56.343552 21.697536-127.854592 36.20352-210.870272 36.20352-198.943744 0-337.584128-80.919552-337.584128-153.448448 0-10.42944 3.596288-20.978688 9.051136-31.408128 30.092288 10.130432 63.356928 18.102272 98.90304 23.436288 45.790208 75.644928 186.17344 130.729984 352.387072 130.729984 30.507008 0 59.998208-2.03776 88.351744-5.573632C725.020672 688.516096 724.962304 688.576512 724.842496 688.576512zM636.730368 602.021888c-78.764032 0-147.453952-12.947456-202.48064-32.78848 173.047808-10.190848 309.712896-79.660032 323.738624-167.17312 41.775104-18.521088 75.225088-41.6 96.744448-67.852288-0.060416 0-0.060416 0-0.060416 0 74.324992 30.210048 119.640064 73.366528 119.640064 114.366464C974.312448 521.102336 835.67104 602.021888 636.730368 602.021888zM579.547136 247.775232c0-6.473728-5.154816-11.449344-15.465472-14.7456-10.309632-3.356672-33.268736-7.672832-68.810752-12.828672-31.9488-4.496384-56.945664-8.991744-74.927104-13.426688s-32.607232-10.67008-43.81696-18.582528c-11.208704-8.03328-16.842752-17.383424-16.842752-27.932672 0-13.90592 10.068992-26.494976 30.091264-37.64224 20.020224-11.088896 51.549184-17.862656 94.585856-20.379648L484.361216 80.30208l58.143744 0 0 21.9392c64.975872 3.237888 107.05408 18.22208 126.173184 45.196288l-80.077824 13.426688c-15.644672-18.461696-39.743488-27.693056-72.46848-27.693056-16.425984 0-29.612032 2.038784-39.5008 6.234112-9.952256 4.07552-14.9248 9.110528-14.9248 14.98624 0 5.994496 4.795392 10.549248 14.385152 13.787136 9.530368 3.176448 30.09024 7.073792 61.498368 11.869184 34.526208 5.15584 61.6192 10.010624 81.21856 14.624768 19.6608 4.555776 35.305472 10.91072 47.053824 19.001344 11.687936 8.091648 17.5616 17.5616 17.5616 28.350464 0 16.664576-12.109824 30.449664-36.263936 41.537536-24.154112 11.088896-59.03872 17.624064-104.655872 19.601408l0 28.408832-58.143744 0 0-28.291072c-76.06272-3.177472-123.117568-21.339136-141.277184-54.306816l89.910272-9.590784c8.331264 20.740096 35.904512 31.110144 82.717696 31.110144 21.875712 0 38.06208-2.217984 48.371712-6.654976S579.547136 254.068736 579.547136 247.775232z" />
+    </svg>
+  );
 }
 
 const menuItems = [
   {
-    name: '概览',
+    title: 'Dashboard',
     href: '/dashboard',
-    icon: (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-      </svg>
-    ),
+    icon: LayoutDashboard,
   },
   {
-    name: '订单管理',
+    title: 'Orders',
     href: '/dashboard/orders',
-    icon: (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
-      </svg>
-    ),
+    icon: ShoppingCart,
   },
   {
-    name: '客户管理',
+    title: 'Customers',
     href: '/dashboard/customers',
-    icon: (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
-      </svg>
-    ),
+    icon: Users,
   },
   {
-    name: '退款管理',
-    href: '/dashboard/refunds',
-    icon: (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
-      </svg>
-    ),
+    title: 'Subscriptions',
+    href: '/dashboard/subscriptions',
+    icon: CreditCard,
   },
   {
-    name: '发票管理',
+    title: 'Invoices',
     href: '/dashboard/invoices',
-    icon: (
-      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-      </svg>
-    ),
+    icon: FileText,
+  },
+  {
+    title: 'Refunds',
+    href: '/dashboard/refunds',
+    icon: RefreshCcw,
+  },
+  {
+    title: 'Reports',
+    href: '/dashboard/reports',
+    icon: BarChart3,
+  },
+  {
+    title: 'Projects',
+    href: '/dashboard/projects',
+    icon: FolderKanban,
+  },
+  {
+    title: 'API Docs',
+    href: '/dashboard/api-docs',
+    icon: BookOpen,
+  },
+  {
+    title: 'Settings',
+    href: '/dashboard/settings',
+    icon: Settings,
   },
 ];
 
-export default function Sidebar({ isOpen, onClose }: SidebarProps) {
+export function Sidebar() {
   const pathname = usePathname();
-  const [user, setUser] = useState<{ email: string } | null>(null);
-
-  useEffect(() => {
-    const userStr = localStorage.getItem('user');
-    if (userStr) {
-      try {
-        setUser(JSON.parse(userStr));
-      } catch (e) {
-        console.error('Failed to parse user data');
-      }
-    }
-  }, []);
+  const router = useRouter();
 
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
-    window.location.href = '/login';
+    router.push('/login');
   };
 
   return (
-    <>
-      {/* 移动端遮罩 */}
-      {isOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-40 lg:hidden"
-          onClick={onClose}
-        ></div>
-      )}
+    <div className="flex h-full w-64 flex-col bg-gray-900 text-white">
+      <div className="flex h-16 items-center justify-center gap-2 border-b border-gray-800">
+        <Logo className="h-8 w-8" />
+        <h1 className="text-xl font-bold">Calcest</h1>
+      </div>
 
-      {/* 侧边栏 */}
-      <aside
-        className={`
-          fixed top-0 left-0 z-50 h-full bg-white/95 backdrop-blur-xl border-r border-gray-100
-          transition-transform duration-300 ease-in-out
-          ${isOpen ? 'translate-x-0' : '-translate-x-full'}
-          lg:translate-x-0
-          w-64
-        `}
-      >
-        <div className="flex flex-col h-full">
-          {/* Logo */}
-          <div className="flex items-center justify-between p-6 border-b border-gray-100">
-            <Link href="/dashboard" className="flex items-center space-x-2">
-              <div className="w-8 h-8 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-lg flex items-center justify-center shadow-lg shadow-blue-500/30">
-                <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
-              </div>
-              <span className="text-xl font-bold text-gray-900">Calcest</span>
-            </Link>
-            <button
-              onClick={onClose}
-              className="lg:hidden p-2 rounded-lg hover:bg-gray-100 transition-colors"
+      <nav className="flex-1 space-y-1 p-4">
+        {menuItems.map((item) => {
+          const isActive = pathname === item.href ||
+            (item.href !== '/dashboard' && pathname.startsWith(item.href));
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={cn(
+                'flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors',
+                isActive
+                  ? 'bg-gray-800 text-white'
+                  : 'text-gray-400 hover:bg-gray-800 hover:text-white'
+              )}
             >
-              <svg className="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
+              <item.icon className="h-5 w-5" />
+              {item.title}
+            </Link>
+          );
+        })}
+      </nav>
 
-          {/* 导航菜单 */}
-          <nav className="flex-1 px-4 py-6 space-y-1 overflow-y-auto">
-            {menuItems.map((item) => {
-              const isActive = pathname === item.href || pathname?.startsWith(item.href + '/');
-              return (
-                <Link
-                  key={item.name}
-                  href={item.href}
-                  className={`
-                    flex items-center space-x-3 px-4 py-3 rounded-lg transition-all duration-200
-                    ${isActive
-                      ? 'bg-gradient-to-r from-blue-50 to-indigo-50 text-blue-600 font-medium'
-                      : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                    }
-                  `}
-                  onClick={() => {
-                    // 在移动端点击后关闭侧边栏
-                    if (window.innerWidth < 1024) {
-                      onClose();
-                    }
-                  }}
-                >
-                  {item.icon}
-                  <span>{item.name}</span>
-                </Link>
-              );
-            })}
-          </nav>
-
-          {/* 底部用户信息 */}
-          <div className="p-4 border-t border-gray-100">
-            <div className="bg-gradient-to-br from-slate-50 to-blue-50 rounded-xl p-4">
-              <div className="flex items-center space-x-3 mb-3">
-                <div className="w-10 h-10 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-full flex items-center justify-center shadow-lg shadow-blue-500/30">
-                  <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                  </svg>
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-gray-900 truncate">管理员</p>
-                  <p className="text-xs text-gray-500 truncate">{user?.email || 'admin@calcest.com'}</p>
-                </div>
-              </div>
-              <button
-                onClick={handleLogout}
-                className="w-full flex items-center justify-center space-x-2 px-3 py-2 bg-white border border-gray-200 rounded-lg text-sm text-gray-700 hover:bg-gray-50 hover:border-gray-300 transition-all duration-200 shadow-sm"
-              >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                </svg>
-                <span>退出登录</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </aside>
-    </>
+      <div className="border-t border-gray-800 p-4">
+        <button
+          onClick={handleLogout}
+          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-gray-400 transition-colors hover:bg-gray-800 hover:text-white"
+        >
+          <LogOut className="h-5 w-5" />
+          Logout
+        </button>
+      </div>
+    </div>
   );
 }

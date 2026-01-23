@@ -1,74 +1,61 @@
 import { Hono } from 'hono';
-import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
-import { apiKeyAuth } from '@/middleware/auth.js';
-import { invoiceService } from '@/services/invoice.service.js';
+import { apiKeyAuth } from '../../middleware/auth';
+import * as invoiceService from '../../services/invoice.service';
+import { paginationSchema } from '../../utils/pagination';
 
 const invoices = new Hono();
 
-// 应用认证中间件
-invoices.use('*', apiKeyAuth);
+invoices.use('/*', apiKeyAuth);
 
-/**
- * 创建发票
- */
-invoices.post(
-  '/',
-  zValidator(
-    'json',
-    z.object({
-      customer_id: z.string().uuid(),
-      order_id: z.string().uuid().optional(),
-      due_date: z.string().optional(),
-      items: z.array(
-        z.object({
-          description: z.string(),
-          quantity: z.number().positive(),
-          unit_price: z.number().positive(),
-        })
-      ),
-      notes: z.string().optional(),
-      metadata: z.record(z.any()).optional(),
-    })
-  ),
-  async (c) => {
-    const project = c.get('project');
-    const body = c.req.valid('json');
+const createInvoiceSchema = z.object({
+  customerId: z.string().uuid(),
+  orderId: z.string().uuid().optional(),
+  subscriptionId: z.string().uuid().optional(),
+  amount: z.number().positive(),
+  currency: z.string().length(3).optional(),
+  dueDate: z.string().datetime().optional(),
+  metadata: z.record(z.unknown()).optional(),
+});
 
-    const invoice = await invoiceService.createInvoice({
-      projectId: project.id,
-      customerId: body.customer_id,
-      orderId: body.order_id,
-      dueDate: body.due_date ? new Date(body.due_date) : undefined,
-      items: body.items,
-      notes: body.notes,
-      metadata: body.metadata,
-    });
+// Create invoice
+invoices.post('/', async (c) => {
+  const project = c.get('project');
+  const body = await c.req.json();
+  const input = createInvoiceSchema.parse(body);
 
-    return c.json({
-      success: true,
-      data: invoice,
-    });
-  }
-);
+  const invoice = await invoiceService.createInvoice({
+    projectId: project.id,
+    customerId: input.customerId,
+    orderId: input.orderId,
+    subscriptionId: input.subscriptionId,
+    amount: input.amount,
+    currency: input.currency,
+    dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
+    metadata: input.metadata,
+  });
 
-/**
- * 获取发票列表
- */
+  return c.json({
+    success: true,
+    data: invoice,
+  }, 201);
+});
+
+// List invoices
 invoices.get('/', async (c) => {
   const project = c.get('project');
-  const customerId = c.req.query('customer_id');
-  const status = c.req.query('status');
-  const page = parseInt(c.req.query('page') || '1');
-  const limit = parseInt(c.req.query('limit') || '20');
+  const query = c.req.query();
+  const params = paginationSchema.parse(query);
 
-  const result = await invoiceService.getInvoices({
-    projectId: project.id,
-    customerId,
-    status,
-    page,
-    limit,
-  });
+  const filters = {
+    status: query.status as any,
+    customerId: query.customerId,
+    subscriptionId: query.subscriptionId,
+    startDate: query.startDate ? new Date(query.startDate) : undefined,
+    endDate: query.endDate ? new Date(query.endDate) : undefined,
+  };
+
+  const result = await invoiceService.listInvoices(project.id, params, filters);
 
   return c.json({
     success: true,
@@ -76,27 +63,12 @@ invoices.get('/', async (c) => {
   });
 });
 
-/**
- * 获取发票详情
- */
+// Get invoice by ID
 invoices.get('/:id', async (c) => {
-  const id = c.req.param('id');
   const project = c.get('project');
+  const invoiceId = c.req.param('id');
 
-  const invoice = await invoiceService.getInvoice(id);
-
-  // 验证发票是否属于该项目
-  if (invoice.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Invoice not found',
-        },
-      },
-      404
-    );
-  }
+  const invoice = await invoiceService.getInvoiceById(project.id, invoiceId);
 
   return c.json({
     success: true,
@@ -104,123 +76,42 @@ invoices.get('/:id', async (c) => {
   });
 });
 
-/**
- * 发送发票
- */
-invoices.post('/:id/send', async (c) => {
-  const id = c.req.param('id');
+// Finalize invoice
+invoices.post('/:id/finalize', async (c) => {
   const project = c.get('project');
+  const invoiceId = c.req.param('id');
 
-  const invoice = await invoiceService.getInvoice(id);
-
-  // 验证发票是否属于该项目
-  if (invoice.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Invoice not found',
-        },
-      },
-      404
-    );
-  }
-
-  const updated = await invoiceService.sendInvoice(id);
+  const invoice = await invoiceService.finalizeInvoice(project.id, invoiceId);
 
   return c.json({
     success: true,
-    data: updated,
+    data: invoice,
   });
 });
 
-/**
- * 标记为已支付
- */
+// Pay invoice
 invoices.post('/:id/pay', async (c) => {
-  const id = c.req.param('id');
   const project = c.get('project');
+  const invoiceId = c.req.param('id');
 
-  const invoice = await invoiceService.getInvoice(id);
-
-  // 验证发票是否属于该项目
-  if (invoice.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Invoice not found',
-        },
-      },
-      404
-    );
-  }
-
-  const updated = await invoiceService.markAsPaid(id);
+  const invoice = await invoiceService.payInvoice(project.id, invoiceId);
 
   return c.json({
     success: true,
-    data: updated,
+    data: invoice,
   });
 });
 
-/**
- * 作废发票
- */
+// Void invoice
 invoices.post('/:id/void', async (c) => {
-  const id = c.req.param('id');
   const project = c.get('project');
+  const invoiceId = c.req.param('id');
 
-  const invoice = await invoiceService.getInvoice(id);
-
-  // 验证发票是否属于该项目
-  if (invoice.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Invoice not found',
-        },
-      },
-      404
-    );
-  }
-
-  const updated = await invoiceService.voidInvoice(id);
+  const invoice = await invoiceService.voidInvoice(project.id, invoiceId);
 
   return c.json({
     success: true,
-    data: updated,
-  });
-});
-
-/**
- * 生成 PDF
- */
-invoices.post('/:id/pdf', async (c) => {
-  const id = c.req.param('id');
-  const project = c.get('project');
-
-  const invoice = await invoiceService.getInvoice(id);
-
-  // 验证发票是否属于该项目
-  if (invoice.projectId !== project.id) {
-    return c.json(
-      {
-        success: false,
-        error: {
-          message: 'Invoice not found',
-        },
-      },
-      404
-    );
-  }
-
-  const result = await invoiceService.generatePdf(id);
-
-  return c.json({
-    success: true,
-    data: result,
+    data: invoice,
   });
 });
 

@@ -1,319 +1,205 @@
-import { prisma } from '@/config/database.js';
-import { stripeService } from './stripe.service.js';
-import { NotFoundError, ValidationError } from '@/utils/error.js';
-import { generateInvoiceNumber } from '@/utils/format.js';
+import { prisma } from '../config';
+import { NotFoundError, BadRequestError } from '../utils/error';
+import { generateInvoiceNo } from '../utils/crypto';
+import { PaginationParams, createPaginatedResult, getPaginationArgs, getOrderByArgs } from '../utils/pagination';
+import type { Invoice, InvoiceStatus, Prisma } from '@prisma/client';
 
-/**
- * 发票服务
- */
-export class InvoiceService {
-  /**
-   * 创建发票
-   */
-  async createInvoice(params: {
-    projectId: string;
-    customerId: string;
-    orderId?: string;
-    dueDate?: Date;
-    items: Array<{
-      description: string;
-      quantity: number;
-      unitPrice: number;
-    }>;
-    notes?: string;
-    metadata?: Record<string, any>;
-  }) {
-    // 验证客户是否存在
-    const customer = await prisma.customer.findFirst({
-      where: {
-        id: params.customerId,
-        projectId: params.projectId,
-      },
-    });
-
-    if (!customer) {
-      throw new NotFoundError('Customer not found');
-    }
-
-    // 计算总金额
-    let subtotal = 0;
-    params.items.forEach((item) => {
-      subtotal += item.quantity * item.unitPrice;
-    });
-
-    const tax = subtotal * 0; // TODO: 实现税率计算
-    const total = subtotal + tax;
-
-    // 生成发票号
-    const invoiceNumber = generateInvoiceNumber();
-
-    // 在数据库中创建发票
-    const invoice = await prisma.invoice.create({
-      data: {
-        projectId: params.projectId,
-        customerId: params.customerId,
-        orderId: params.orderId,
-        invoiceNumber,
-        amount: subtotal,
-        tax,
-        total,
-        currency: 'USD', // TODO: 从客户或项目获取货币
-        status: 'DRAFT',
-        dueDate: params.dueDate,
-        notes: params.notes,
-        metadata: {
-          items: params.items,
-          ...params.metadata,
-        },
-      },
-    });
-
-    return invoice;
-  }
-
-  /**
-   * 获取发票详情
-   */
-  async getInvoice(id: string) {
-    const invoice = await prisma.invoice.findUnique({
-      where: { id },
-      include: {
-        customer: true,
-        project: true,
-        order: true,
-      },
-    });
-
-    if (!invoice) {
-      throw new NotFoundError('Invoice not found');
-    }
-
-    return invoice;
-  }
-
-  /**
-   * 获取发票列表
-   */
-  async getInvoices(params: {
-    projectId: string;
-    customerId?: string;
-    status?: string;
-    page?: number;
-    limit?: number;
-  }) {
-    const { skip, take, page, limit } = this.parsePagination(params);
-
-    const where: any = {
-      projectId: params.projectId,
-    };
-
-    if (params.customerId) {
-      where.customerId = params.customerId;
-    }
-
-    if (params.status) {
-      where.status = params.status.toUpperCase();
-    }
-
-    const [invoices, total] = await Promise.all([
-      prisma.invoice.findMany({
-        where,
-        skip,
-        take,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          customer: true,
-          order: true,
-        },
-      }),
-      prisma.invoice.count({ where }),
-    ]);
-
-    return {
-      data: invoices,
-      pagination: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-        hasNext: page * limit < total,
-        hasPrev: page > 1,
-      },
-    };
-  }
-
-  /**
-   * 发送发票
-   */
-  async sendInvoice(id: string) {
-    const invoice = await prisma.invoice.findUnique({
-      where: { id },
-      include: { customer: true },
-    });
-
-    if (!invoice) {
-      throw new NotFoundError('Invoice not found');
-    }
-
-    if (invoice.status === 'SENT' || invoice.status === 'PAID') {
-      throw new ValidationError('Invoice has already been sent');
-    }
-
-    // 更新状态为已发送
-    const updated = await prisma.invoice.update({
-      where: { id },
-      data: {
-        status: 'SENT',
-        sentAt: new Date(),
-      },
-    });
-
-    // TODO: 发送邮件通知客户
-
-    return updated;
-  }
-
-  /**
-   * 标记发票为已支付
-   */
-  async markAsPaid(id: string) {
-    const invoice = await prisma.invoice.findUnique({
-      where: { id },
-    });
-
-    if (!invoice) {
-      throw new NotFoundError('Invoice not found');
-    }
-
-    const updated = await prisma.invoice.update({
-      where: { id },
-      data: {
-        status: 'PAID',
-        paidAt: new Date(),
-      },
-    });
-
-    return updated;
-  }
-
-  /**
-   * 作废发票
-   */
-  async voidInvoice(id: string) {
-    const invoice = await prisma.invoice.findUnique({
-      where: { id },
-    });
-
-    if (!invoice) {
-      throw new NotFoundError('Invoice not found');
-    }
-
-    if (invoice.status === 'PAID') {
-      throw new ValidationError('Cannot void a paid invoice');
-    }
-
-    const updated = await prisma.invoice.update({
-      where: { id },
-      data: {
-        status: 'VOID',
-      },
-    });
-
-    return updated;
-  }
-
-  /**
-   * 生成发票 PDF
-   */
-  async generatePdf(id: string) {
-    const invoice = await this.getInvoice(id);
-
-    // TODO: 实现真实的 PDF 生成
-    // 可以使用 pdfkit、puppeteer 等库
-
-    const pdfUrl = `https://calcest.com/invoices/${invoice.invoiceNumber}.pdf`;
-
-    // 更新发票记录
-    await prisma.invoice.update({
-      where: { id },
-      data: { pdfUrl },
-    });
-
-    return {
-      url: pdfUrl,
-      invoice,
-    };
-  }
-
-  /**
-   * 处理 Webhook 事件
-   */
-  async handleWebhookEvent(event: any) {
-    switch (event.type) {
-      case 'invoice.paid':
-        await this.handleInvoicePaid(event.data.object);
-        break;
-      case 'invoice.payment_failed':
-        await this.handleInvoicePaymentFailed(event.data.object);
-        break;
-      default:
-        console.log(`Unhandled invoice event: ${event.type}`);
-    }
-  }
-
-  /**
-   * 处理发票支付成功事件
-   */
-  private async handleInvoicePaid(stripeInvoice: any) {
-    const invoice = await prisma.invoice.findFirst({
-      where: {
-        stripeInvoiceId: stripeInvoice.id,
-      },
-    });
-
-    if (!invoice) {
-      console.log('Invoice not found:', stripeInvoice.id);
-      return;
-    }
-
-    await prisma.invoice.update({
-      where: { id: invoice.id },
-      data: {
-        status: 'PAID',
-        paidAt: new Date(),
-      },
-    });
-  }
-
-  /**
-   * 处理发票支付失败事件
-   */
-  private async handleInvoicePaymentFailed(stripeInvoice: any) {
-    const invoice = await prisma.invoice.findFirst({
-      where: {
-        stripeInvoiceId: stripeInvoice.id,
-      },
-    });
-
-    if (!invoice) {
-      console.log('Invoice not found:', stripeInvoice.id);
-      return;
-    }
-
-    // TODO: 发送支付失败通知
-    console.log('Invoice payment failed:', invoice.invoiceNumber);
-  }
-
-  /**
-   * 解析分页参数
-   */
-  private parsePagination(params: { page?: number; limit?: number }) {
-    const page = Math.max(1, params.page || 1);
-    const limit = Math.min(100, Math.max(1, params.limit || 20));
-    const skip = (page - 1) * limit;
-
-    return { skip, take: limit, page, limit };
-  }
+export interface CreateInvoiceInput {
+  projectId: string;
+  customerId: string;
+  orderId?: string;
+  subscriptionId?: string;
+  amount: number;
+  currency?: string;
+  dueDate?: Date;
+  metadata?: Record<string, unknown>;
 }
 
-export const invoiceService = new InvoiceService();
+export interface InvoiceFilters {
+  status?: InvoiceStatus;
+  customerId?: string;
+  subscriptionId?: string;
+  startDate?: Date;
+  endDate?: Date;
+}
+
+export async function createInvoice(input: CreateInvoiceInput): Promise<Invoice> {
+  // Verify customer exists
+  const customer = await prisma.customer.findFirst({
+    where: {
+      id: input.customerId,
+      projectId: input.projectId,
+    },
+  });
+
+  if (!customer) {
+    throw new NotFoundError('Customer', input.customerId);
+  }
+
+  // Verify order if provided
+  if (input.orderId) {
+    const order = await prisma.order.findFirst({
+      where: {
+        id: input.orderId,
+        projectId: input.projectId,
+      },
+    });
+
+    if (!order) {
+      throw new NotFoundError('Order', input.orderId);
+    }
+
+    // Check if invoice already exists for this order
+    const existingInvoice = await prisma.invoice.findUnique({
+      where: { orderId: input.orderId },
+    });
+
+    if (existingInvoice) {
+      throw new BadRequestError('Invoice already exists for this order');
+    }
+  }
+
+  // Verify subscription if provided
+  if (input.subscriptionId) {
+    const subscription = await prisma.subscription.findFirst({
+      where: {
+        id: input.subscriptionId,
+        projectId: input.projectId,
+      },
+    });
+
+    if (!subscription) {
+      throw new NotFoundError('Subscription', input.subscriptionId);
+    }
+  }
+
+  return prisma.invoice.create({
+    data: {
+      projectId: input.projectId,
+      customerId: input.customerId,
+      orderId: input.orderId,
+      subscriptionId: input.subscriptionId,
+      invoiceNo: generateInvoiceNo(),
+      amount: input.amount,
+      currency: input.currency || 'CNY',
+      status: 'DRAFT',
+      dueDate: input.dueDate,
+      metadata: input.metadata as Prisma.InputJsonValue,
+    },
+  });
+}
+
+export async function getInvoiceById(projectId: string, invoiceId: string): Promise<Invoice> {
+  const invoice = await prisma.invoice.findFirst({
+    where: {
+      id: invoiceId,
+      projectId,
+    },
+    include: {
+      customer: true,
+      order: true,
+      subscription: true,
+    },
+  });
+
+  if (!invoice) {
+    throw new NotFoundError('Invoice', invoiceId);
+  }
+
+  return invoice;
+}
+
+export async function getInvoiceByNo(projectId: string, invoiceNo: string): Promise<Invoice> {
+  const invoice = await prisma.invoice.findFirst({
+    where: {
+      invoiceNo,
+      projectId,
+    },
+    include: {
+      customer: true,
+      order: true,
+      subscription: true,
+    },
+  });
+
+  if (!invoice) {
+    throw new NotFoundError('Invoice', invoiceNo);
+  }
+
+  return invoice;
+}
+
+export async function listInvoices(projectId: string, params: PaginationParams, filters?: InvoiceFilters) {
+  const where: Prisma.InvoiceWhereInput = {
+    projectId,
+    ...(filters?.status && { status: filters.status }),
+    ...(filters?.customerId && { customerId: filters.customerId }),
+    ...(filters?.subscriptionId && { subscriptionId: filters.subscriptionId }),
+    ...(filters?.startDate || filters?.endDate) && {
+      createdAt: {
+        ...(filters?.startDate && { gte: filters.startDate }),
+        ...(filters?.endDate && { lte: filters.endDate }),
+      },
+    },
+  };
+
+  const [invoices, total] = await Promise.all([
+    prisma.invoice.findMany({
+      where,
+      include: {
+        customer: true,
+      },
+      ...getPaginationArgs(params),
+      orderBy: getOrderByArgs(params),
+    }),
+    prisma.invoice.count({ where }),
+  ]);
+
+  return createPaginatedResult(invoices, total, params);
+}
+
+export async function finalizeInvoice(projectId: string, invoiceId: string): Promise<Invoice> {
+  const invoice = await getInvoiceById(projectId, invoiceId);
+
+  if (invoice.status !== 'DRAFT') {
+    throw new BadRequestError(`Cannot finalize invoice with status '${invoice.status}'`);
+  }
+
+  return prisma.invoice.update({
+    where: { id: invoiceId },
+    data: {
+      status: 'OPEN',
+    },
+  });
+}
+
+export async function payInvoice(projectId: string, invoiceId: string): Promise<Invoice> {
+  const invoice = await getInvoiceById(projectId, invoiceId);
+
+  if (invoice.status !== 'OPEN') {
+    throw new BadRequestError(`Cannot pay invoice with status '${invoice.status}'`);
+  }
+
+  return prisma.invoice.update({
+    where: { id: invoiceId },
+    data: {
+      status: 'PAID',
+      paidAt: new Date(),
+    },
+  });
+}
+
+export async function voidInvoice(projectId: string, invoiceId: string): Promise<Invoice> {
+  const invoice = await getInvoiceById(projectId, invoiceId);
+
+  if (!['DRAFT', 'OPEN'].includes(invoice.status)) {
+    throw new BadRequestError(`Cannot void invoice with status '${invoice.status}'`);
+  }
+
+  return prisma.invoice.update({
+    where: { id: invoiceId },
+    data: {
+      status: 'VOID',
+    },
+  });
+}

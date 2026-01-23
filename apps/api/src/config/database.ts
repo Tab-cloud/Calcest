@@ -1,30 +1,29 @@
 import { PrismaClient } from '@prisma/client';
-import { env } from './env.js';
-
-// 创建 Prisma 客户端单例
-let prisma: PrismaClient;
+import { env } from './env';
 
 declare global {
-  var __prisma: PrismaClient | undefined;
+  var prisma: PrismaClient | undefined;
 }
 
-if (env.NODE_ENV === 'production') {
-  prisma = new PrismaClient();
-} else {
-  // 在开发环境中使用全局变量以避免热重载时创建多个实例
-  if (!global.__prisma) {
-    prisma = new PrismaClient({
-      log: env.LOG_LEVEL === 'debug' ? ['query', 'error', 'warn'] : ['error'],
-    });
-    global.__prisma = prisma;
-  } else {
-    prisma = global.__prisma;
+export const prisma = globalThis.prisma ?? new PrismaClient({
+  log: env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
+});
+
+if (env.NODE_ENV !== 'production') {
+  globalThis.prisma = prisma;
+}
+
+export async function connectDatabase() {
+  try {
+    await prisma.$connect();
+    console.log('Database connected successfully');
+  } catch (error) {
+    console.error('Failed to connect to database:', error);
+    process.exit(1);
   }
 }
 
-// 优雅关闭
-process.on('beforeExit', async () => {
+export async function disconnectDatabase() {
   await prisma.$disconnect();
-});
-
-export { prisma };
+  console.log('Database disconnected');
+}

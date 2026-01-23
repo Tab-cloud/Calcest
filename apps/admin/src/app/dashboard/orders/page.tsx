@@ -1,134 +1,165 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import api from '@/lib/api';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { dashboardApi, type Order } from '@/lib/api';
 import { formatCurrency, formatDate } from '@/lib/utils';
-import { Sidebar } from '@/components/layout/sidebar';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+
+const statusColors: Record<string, 'default' | 'success' | 'warning' | 'destructive' | 'secondary'> = {
+  PAID: 'success',
+  PENDING: 'warning',
+  FAILED: 'destructive',
+  CANCELED: 'secondary',
+  REFUNDED: 'default',
+  PARTIALLY_REFUNDED: 'default',
+};
 
 export default function OrdersPage() {
-  const router = useRouter();
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [orders, setOrders] = useState<any[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string>('');
+
+  const fetchOrders = async () => {
+    setLoading(true);
+    try {
+      const response = await dashboardApi.orders(page, 20, statusFilter || undefined);
+      if (response.success && response.data) {
+        setOrders(response.data);
+        if (response.pagination) {
+          setTotalPages(response.pagination.totalPages);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch orders:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) {
-      router.push('/login');
-      return;
-    }
+    fetchOrders();
+  }, [page, statusFilter]);
 
-    // 模拟订单数据（实际应从 API 获取）
-    setOrders([
-      {
-        id: '1',
-        orderNumber: 'ORD001',
-        amount: 99.99,
-        currency: 'USD',
-        status: 'PAID',
-        createdAt: new Date().toISOString(),
-        customer: { email: 'test@example.com' },
-        project: { name: '测试项目' },
-      },
-      {
-        id: '2',
-        orderNumber: 'ORD002',
-        amount: 199.99,
-        currency: 'USD',
-        status: 'PENDING',
-        createdAt: new Date().toISOString(),
-        customer: { email: 'user@example.com' },
-        project: { name: '测试项目' },
-      },
-    ]);
-    setLoading(false);
-  }, [router]);
-
-  if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="text-lg">加载中...</div>
-      </div>
-    );
-  }
+  const statuses = ['', 'PENDING', 'PAID', 'FAILED', 'CANCELED', 'REFUNDED'];
 
   return (
-    <div className="flex h-screen bg-gray-50">
-      <Sidebar />
+    <div className="space-y-8">
+      <div>
+        <h1 className="text-3xl font-bold">Orders</h1>
+        <p className="text-muted-foreground">Manage all orders across projects</p>
+      </div>
 
-      <div className="flex-1 flex flex-col">
-        <header className="flex h-16 items-center justify-between border-b border-gray-200 bg-white px-6">
-          <h1 className="text-xl font-semibold text-gray-900">订单管理</h1>
-        </header>
-
-        <main className="flex-1 overflow-auto p-6">
-          <div className="rounded-lg bg-white shadow">
-            <div className="border-b border-gray-200 px-6 py-4">
-              <h2 className="text-lg font-medium leading-6 text-gray-900">订单列表</h2>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-300">
-                <thead className="bg-gray-50">
-                  <tr>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
-                      订单号
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
-                      客户
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
-                      项目
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
-                      金额
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
-                      状态
-                    </th>
-                    <th className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wide text-gray-500">
-                      创建时间
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200 bg-white">
-                  {orders.map((order) => (
-                    <tr key={order.id}>
-                      <td className="whitespace-nowrap px-6 py-4 text-sm font-medium text-gray-900">
-                        {order.orderNumber}
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
-                        {order.customer.email}
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
-                        {order.project.name}
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
-                        {formatCurrency(Number(order.amount))}
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-4 text-sm">
-                        <span
-                          className={`inline-flex rounded-full px-2 text-xs font-semibold leading-5 ${
-                            order.status === 'PAID'
-                              ? 'bg-green-100 text-green-800'
-                              : order.status === 'PENDING'
-                              ? 'bg-yellow-100 text-yellow-800'
-                              : 'bg-red-100 text-red-800'
-                          }`}
-                        >
-                          {order.status}
-                        </span>
-                      </td>
-                      <td className="whitespace-nowrap px-6 py-4 text-sm text-gray-500">
-                        {formatDate(order.createdAt)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle>All Orders</CardTitle>
+            <div className="flex gap-2">
+              {statuses.map((status) => (
+                <Button
+                  key={status}
+                  variant={statusFilter === status ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={() => {
+                    setStatusFilter(status);
+                    setPage(1);
+                  }}
+                >
+                  {status || 'All'}
+                </Button>
+              ))}
             </div>
           </div>
-        </main>
-      </div>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="flex h-32 items-center justify-center">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+            </div>
+          ) : (
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Order No</TableHead>
+                    <TableHead>Customer</TableHead>
+                    <TableHead>Project</TableHead>
+                    <TableHead>Amount</TableHead>
+                    <TableHead>Payment Method</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Paid At</TableHead>
+                    <TableHead>Created At</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {orders.map((order) => (
+                    <TableRow key={order.id}>
+                      <TableCell className="font-medium">{order.orderNo}</TableCell>
+                      <TableCell>{order.customer.email}</TableCell>
+                      <TableCell>{order.project.name}</TableCell>
+                      <TableCell>{formatCurrency(order.amount, order.currency)}</TableCell>
+                      <TableCell>{order.paymentMethod || '-'}</TableCell>
+                      <TableCell>
+                        <Badge variant={statusColors[order.status] || 'default'}>
+                          {order.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>{order.paidAt ? formatDate(order.paidAt) : '-'}</TableCell>
+                      <TableCell>{formatDate(order.createdAt)}</TableCell>
+                    </TableRow>
+                  ))}
+                  {orders.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={8} className="text-center text-muted-foreground">
+                        No orders found
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+
+              {/* Pagination */}
+              <div className="flex items-center justify-between mt-4">
+                <p className="text-sm text-muted-foreground">
+                  Page {page} of {totalPages}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page === 1}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Previous
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page === totalPages}
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

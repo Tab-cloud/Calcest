@@ -1,28 +1,61 @@
 import Redis from 'ioredis';
-import { env } from './env.js';
+import { env } from './env';
 
-// 创建 Redis 客户端单例
-let redis: Redis;
+let redis: Redis | null = null;
 
-if (env.NODE_ENV === 'production') {
-  redis = new Redis(env.REDIS_URL);
-} else {
-  if (!(global as any).__redis) {
+export function getRedis(): Redis {
+  if (!redis) {
     redis = new Redis(env.REDIS_URL, {
-      retryStrategy: (times) => {
-        const delay = Math.min(times * 50, 2000);
-        return delay;
+      maxRetriesPerRequest: 3,
+      retryStrategy(times) {
+        if (times > 3) {
+          console.error('Redis connection failed after 3 retries');
+          return null;
+        }
+        return Math.min(times * 200, 2000);
       },
     });
-    (global as any).__redis = redis;
-  } else {
-    redis = (global as any).__redis;
+
+    redis.on('connect', () => {
+      console.log('Redis connected successfully');
+    });
+
+    redis.on('error', (error) => {
+      console.error('Redis error:', error.message);
+    });
+  }
+  return redis;
+}
+
+export async function disconnectRedis() {
+  if (redis) {
+    await redis.quit();
+    redis = null;
+    console.log('Redis disconnected');
   }
 }
 
-// 优雅关闭
-redis.on('close', () => {
-  console.log('Redis connection closed');
-});
+// Rate limiting helpers
+export async function checkRateLimit(key: string, max: number, windowMs: number): Promise<{ allowed: boolean; remaining: number; resetAt: number }> {
+  const r = getRedis();
+  const now = Date.now();
+  const windowStart = now - windowMs;
 
-export { redis };
+  // Remove old entries
+  await r.zremrangebyscore(key, 0, windowStart);
+
+  // Count current entries
+  const count = await r.zcard(key);
+
+  if (count >= max) {
+    const oldestEntry = await r.zrange(key, 0, 0, 'WITHSCORES');
+    const resetAt = oldestEntry.length >= 2 ? parseInt(oldestEntry[1]) + windowMs : now + windowMs;
+    return { allowed: false, remaining: 0, resetAt };
+  }
+
+  // Add new entry
+  await r.zadd(key, now, `${now}-${Math.random()}`);
+  await r.expire(key, Math.ceil(windowMs / 1000));
+
+  return { allowed: true, remaining: max - count - 1, resetAt: now + windowMs };
+}
