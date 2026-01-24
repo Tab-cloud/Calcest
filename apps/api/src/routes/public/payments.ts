@@ -17,7 +17,17 @@ const createPaymentSchema = z.object({
   metadata: z.record(z.unknown()).optional(),
 });
 
-// Create payment
+const createCheckoutSchema = z.object({
+  customerId: z.string().uuid(),
+  productId: z.string().uuid().optional(),
+  amount: z.number().positive(),
+  currency: z.string().length(3).optional(),
+  successUrl: z.string().url(),
+  cancelUrl: z.string().url(),
+  metadata: z.record(z.unknown()).optional(),
+});
+
+// Create payment (PaymentIntent - requires client-side integration)
 payments.post('/', async (c) => {
   const project = c.get('project');
   const body = await c.req.json();
@@ -31,6 +41,29 @@ payments.post('/', async (c) => {
   return c.json({
     success: true,
     data: payment,
+  }, 201);
+});
+
+// Create checkout session (Stripe hosted payment page)
+payments.post('/checkout', async (c) => {
+  const project = c.get('project');
+  const body = await c.req.json();
+  const input = createCheckoutSchema.parse(body);
+
+  // Use project's webhookUrl and append projectUrl as query parameter
+  const successUrl = project.webhookUrl || input.successUrl;
+  const cancelUrl = project.webhookUrl || input.cancelUrl;
+
+  const checkout = await paymentService.createCheckoutSession({
+    projectId: project.id,
+    successUrl,
+    cancelUrl,
+    ...input,
+  });
+
+  return c.json({
+    success: true,
+    data: checkout,
   }, 201);
 });
 

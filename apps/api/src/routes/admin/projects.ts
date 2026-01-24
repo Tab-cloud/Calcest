@@ -24,13 +24,13 @@ function generateSecretKey(): string {
 // Create project schema
 const createProjectSchema = z.object({
   name: z.string().min(1, 'Project name is required').max(100),
-  webhookUrl: z.string().url().optional().nullable(),
+  webhookUrl: z.string().url('Project URL must be a valid URL'),
 });
 
 // Update project schema
 const updateProjectSchema = z.object({
   name: z.string().min(1).max(100).optional(),
-  webhookUrl: z.string().url().optional().nullable(),
+  webhookUrl: z.string().url('Project URL must be a valid URL').optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -139,7 +139,7 @@ projects.post('/', async (c) => {
       name,
       apiKey,
       secretKey,
-      webhookUrl: webhookUrl || null,
+      webhookUrl,
       isActive: true,
     },
   });

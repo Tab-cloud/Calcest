@@ -54,11 +54,12 @@ app.notFound((c) => {
 
 // Start server
 const port = parseInt(env.PORT);
+const host = '0.0.0.0'; // Bind to all interfaces for external access
 
 async function start() {
   try {
     await connectDatabase();
-    logger.info(`Server starting on port ${port}`);
+    logger.info(`Server starting on ${host}:${port}`);
   } catch (error) {
     logger.error('Failed to start server', error);
     process.exit(1);
@@ -69,5 +70,6 @@ start();
 
 export default {
   port,
+  hostname: host,
   fetch: app.fetch,
 };

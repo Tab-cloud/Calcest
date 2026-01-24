@@ -69,12 +69,12 @@ export default function ProjectsPage() {
       if (editingProject) {
         await projectsApi.update(editingProject.id, {
           name: formData.name,
-          webhookUrl: formData.webhookUrl || null,
+          webhookUrl: formData.webhookUrl,
         });
       } else {
         await projectsApi.create({
           name: formData.name,
-          webhookUrl: formData.webhookUrl || null,
+          webhookUrl: formData.webhookUrl,
         });
       }
       setShowModal(false);
@@ -303,15 +303,16 @@ export default function ProjectsPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Webhook URL</label>
+                  <label className="text-sm font-medium">Project URL *</label>
                   <Input
                     value={formData.webhookUrl}
                     onChange={(e) => setFormData(prev => ({ ...prev, webhookUrl: e.target.value }))}
-                    placeholder="https://example.com/webhook"
+                    placeholder="https://example.com/success"
                     type="url"
+                    required
                   />
                   <p className="text-xs text-muted-foreground mt-1">
-                    URL to receive payment notifications
+                    用户完成付款后将跳转到此 URL
                   </p>
                 </div>
                 <div className="flex justify-end gap-2 pt-4">

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { env, prisma } from '../../config';
+import { prisma, getStripeWebhookSecret } from '../../config';
 import * as stripeService from '../../services/stripe.service';
 import { logger } from '../../utils/logger';
 import { BadRequestError } from '../../utils/error';
@@ -21,7 +21,9 @@ webhooks.post('/stripe', async (c) => {
     throw new BadRequestError('Missing Stripe signature');
   }
 
-  if (!env.STRIPE_WEBHOOK_SECRET) {
+  // Get webhook secret from database or env
+  const webhookSecret = await getStripeWebhookSecret();
+  if (!webhookSecret) {
     throw new BadRequestError('Stripe webhook secret not configured');
   }
 
@@ -32,7 +34,7 @@ webhooks.post('/stripe', async (c) => {
     event = await stripeService.constructWebhookEvent(
       rawBody,
       signature,
-      env.STRIPE_WEBHOOK_SECRET
+      webhookSecret
     );
   } catch (err) {
     logger.error('Stripe webhook signature verification failed', err);
@@ -43,6 +45,10 @@ webhooks.post('/stripe', async (c) => {
 
   // Handle different event types
   switch (event.type) {
+    case 'checkout.session.completed':
+      await handleCheckoutSessionCompleted(event.data.object);
+      break;
+
     case 'payment_intent.succeeded':
       await handlePaymentIntentSucceeded(event.data.object);
       break;
@@ -73,6 +79,52 @@ webhooks.post('/stripe', async (c) => {
 
   return c.json({ received: true });
 });
+
+async function handleCheckoutSessionCompleted(session: any) {
+  // Find order by checkout session ID
+  const order = await prisma.order.findFirst({
+    where: { stripeCheckoutSessionId: session.id },
+    include: {
+      customer: true,
+      product: true,
+    },
+  });
+
+  if (!order) {
+    logger.warn('Order not found for checkout session', { sessionId: session.id });
+    return;
+  }
+
+  // Update order status to PAID
+  await prisma.order.update({
+    where: { id: order.id },
+    data: {
+      status: 'PAID',
+      paidAt: new Date(),
+      stripePaymentIntentId: session.payment_intent, // Store the payment intent ID
+    },
+  });
+
+  logger.info('Order marked as paid via checkout session', { orderId: order.id });
+
+  // Send payment success email
+  if (order.customer?.email) {
+    const formatCurrency = (amount: number, currency: string) => {
+      return new Intl.NumberFormat('zh-CN', {
+        style: 'currency',
+        currency: currency,
+      }).format(amount);
+    };
+
+    await sendPaymentSuccessEmail(order.customer.email, {
+      customerName: order.customer.name || order.customer.email,
+      amount: formatCurrency(Number(order.amount), order.currency),
+      orderNo: order.orderNo,
+      productName: order.product?.name,
+    });
+    logger.info('Payment success email sent', { orderId: order.id, email: order.customer.email });
+  }
+}
 
 async function handlePaymentIntentSucceeded(paymentIntent: any) {
   const order = await prisma.order.findFirst({

@@ -91,6 +91,7 @@ model Order {
   status        OrderStatus @default(PENDING)
   paymentMethod String?     @map("payment_method")
   stripePaymentIntentId String? @map("stripe_payment_intent_id")
+  stripeCheckoutSessionId String? @map("stripe_checkout_session_id")
   paidAt        DateTime?   @map("paid_at")
   metadata      Json?
   createdAt     DateTime    @default(now()) @map("created_at")

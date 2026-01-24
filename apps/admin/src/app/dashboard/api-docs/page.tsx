@@ -65,7 +65,7 @@ function Endpoint({ method, path, description }: { method: string; path: string;
 export default function ApiDocsPage() {
   const [activeTab, setActiveTab] = useState<TabType>('overview');
   const baseUrl = typeof window !== 'undefined'
-    ? `${window.location.protocol}//${window.location.hostname}:7002`
+    ? `${window.location.protocol}//${window.location.hostname}/api`
     : 'http://localhost:7002';
 
   return (
@@ -100,7 +100,7 @@ export default function ApiDocsPage() {
             <CardContent className="space-y-6">
               <div>
                 <h3 className="text-lg font-semibold mb-2">Base URL</h3>
-                <CodeBlock>{baseUrl}/v1</CodeBlock>
+                <CodeBlock>{`${baseUrl}/v1`}</CodeBlock>
               </div>
 
               <div>

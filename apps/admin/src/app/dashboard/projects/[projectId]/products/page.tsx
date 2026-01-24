@@ -23,6 +23,10 @@ export default function ProjectProductsPage() {
   const params = useParams();
   const projectId = params.projectId as string;
 
+  const apiBaseUrl = typeof window !== 'undefined'
+    ? `${window.location.protocol}//${window.location.hostname}/api/v1`
+    : 'http://localhost:7002/v1';
+
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -229,9 +233,9 @@ export default function ProjectProductsPage() {
               <label className="text-sm text-muted-foreground">Base URL</label>
               <div className="flex items-center gap-2 mt-1">
                 <code className="text-sm bg-gray-100 px-3 py-2 rounded flex-1">
-                  http://localhost:7002/v1
+                  {apiBaseUrl}
                 </code>
-                <Button variant="outline" size="sm" onClick={() => copyToClipboard('http://localhost:7002/v1')}>
+                <Button variant="outline" size="sm" onClick={() => copyToClipboard(apiBaseUrl)}>
                   <Copy className="h-4 w-4" />
                 </Button>
               </div>
@@ -275,7 +279,7 @@ export default function ProjectProductsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => copyToClipboard(`curl -X POST http://localhost:7002/v1/subscriptions \\
+                onClick={() => copyToClipboard(`curl -X POST ${apiBaseUrl}/subscriptions \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${project.apiKey}" \\
   -d '{
@@ -288,7 +292,7 @@ export default function ProjectProductsPage() {
               </Button>
             </div>
             <pre className="bg-gray-900 text-green-400 p-4 rounded text-xs overflow-x-auto">
-{`curl -X POST http://localhost:7002/v1/subscriptions \\
+{`curl -X POST ${apiBaseUrl}/subscriptions \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${project.apiKey}" \\
   -d '{
