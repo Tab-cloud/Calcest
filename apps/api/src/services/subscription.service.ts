@@ -1,6 +1,8 @@
 import { prisma } from '../config';
 import { NotFoundError, BadRequestError } from '../utils/error';
 import { PaginationParams, createPaginatedResult, getPaginationArgs, getOrderByArgs } from '../utils/pagination';
+import { sendSubscriptionCreatedEmail, sendSubscriptionCanceledEmail } from './email.service';
+import { logger } from '../utils/logger';
 import type { Subscription, SubscriptionStatus, Prisma } from '@prisma/client';
 
 export interface CreateSubscriptionInput {
@@ -68,7 +70,7 @@ export async function createSubscription(input: CreateSubscriptionInput): Promis
       periodEnd.setMonth(periodEnd.getMonth() + 1);
   }
 
-  return prisma.subscription.create({
+  const subscription = await prisma.subscription.create({
     data: {
       projectId: input.projectId,
       customerId: input.customerId,
@@ -79,6 +81,42 @@ export async function createSubscription(input: CreateSubscriptionInput): Promis
       metadata: input.metadata as Prisma.InputJsonValue,
     },
   });
+
+  // Send subscription created email
+  if (customer.email) {
+    const intervalLabels: Record<string, string> = {
+      DAY: 'Day',
+      WEEK: 'Week',
+      MONTH: 'Month',
+      YEAR: 'Year',
+    };
+
+    const formatCurrency = (amount: number, currency: string) => {
+      return new Intl.NumberFormat('zh-CN', {
+        style: 'currency',
+        currency: currency,
+      }).format(amount);
+    };
+
+    const formatDate = (date: Date) => {
+      return new Intl.DateTimeFormat('zh-CN', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }).format(date);
+    };
+
+    await sendSubscriptionCreatedEmail(customer.email, {
+      customerName: customer.name || customer.email,
+      planName: product.name,
+      amount: formatCurrency(Number(product.price), product.currency),
+      interval: intervalLabels[product.interval || 'MONTH'] || 'Month',
+      nextBillingDate: formatDate(periodEnd),
+    });
+    logger.info('Subscription created email sent', { subscriptionId: subscription.id, email: customer.email });
+  }
+
+  return subscription;
 }
 
 export async function getSubscriptionById(projectId: string, subscriptionId: string): Promise<Subscription> {
@@ -145,13 +183,37 @@ export async function cancelSubscription(
     });
   }
 
-  return prisma.subscription.update({
+  const updated = await prisma.subscription.update({
     where: { id: subscriptionId },
     data: {
       status: 'CANCELED',
       canceledAt: new Date(),
     },
+    include: {
+      customer: true,
+      product: true,
+    },
   });
+
+  // Send cancellation email
+  if (updated.customer?.email) {
+    const formatDate = (date: Date) => {
+      return new Intl.DateTimeFormat('zh-CN', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }).format(date);
+    };
+
+    await sendSubscriptionCanceledEmail(updated.customer.email, {
+      customerName: updated.customer.name || updated.customer.email,
+      planName: updated.product?.name || 'Subscription',
+      endDate: formatDate(new Date()),
+    });
+    logger.info('Subscription canceled email sent', { subscriptionId, email: updated.customer.email });
+  }
+
+  return updated;
 }
 
 export async function pauseSubscription(projectId: string, subscriptionId: string): Promise<Subscription> {

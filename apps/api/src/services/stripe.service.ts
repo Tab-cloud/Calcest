@@ -112,6 +112,141 @@ export async function cancelSubscription(subscriptionId: string, cancelAtPeriodE
   return stripe.subscriptions.cancel(subscriptionId);
 }
 
+// ============================================
+// Payment Method Management
+// ============================================
+
+// Create a SetupIntent for saving payment methods without charging
+export async function createSetupIntent(
+  customerId: string,
+  metadata?: Record<string, string>
+): Promise<Stripe.SetupIntent | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  return stripe.setupIntents.create({
+    customer: customerId,
+    payment_method_types: ['card'],
+    metadata,
+  });
+}
+
+// List customer's payment methods
+export async function listPaymentMethods(
+  customerId: string,
+  type: Stripe.PaymentMethodListParams.Type = 'card'
+): Promise<Stripe.PaymentMethod[] | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  const paymentMethods = await stripe.paymentMethods.list({
+    customer: customerId,
+    type,
+  });
+
+  return paymentMethods.data;
+}
+
+// Get a specific payment method
+export async function getPaymentMethod(paymentMethodId: string): Promise<Stripe.PaymentMethod | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  return stripe.paymentMethods.retrieve(paymentMethodId);
+}
+
+// Attach a payment method to a customer
+export async function attachPaymentMethod(
+  paymentMethodId: string,
+  customerId: string
+): Promise<Stripe.PaymentMethod | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  return stripe.paymentMethods.attach(paymentMethodId, {
+    customer: customerId,
+  });
+}
+
+// Detach a payment method from a customer
+export async function detachPaymentMethod(paymentMethodId: string): Promise<Stripe.PaymentMethod | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  return stripe.paymentMethods.detach(paymentMethodId);
+}
+
+// Set default payment method for a customer
+export async function setDefaultPaymentMethod(
+  customerId: string,
+  paymentMethodId: string
+): Promise<Stripe.Customer | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  return stripe.customers.update(customerId, {
+    invoice_settings: {
+      default_payment_method: paymentMethodId,
+    },
+  });
+}
+
+// Get customer details including default payment method
+export async function getCustomer(customerId: string): Promise<Stripe.Customer | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  const customer = await stripe.customers.retrieve(customerId);
+  if (customer.deleted) return null;
+  return customer as Stripe.Customer;
+}
+
+// Get payment intent details
+export async function getPaymentIntent(paymentIntentId: string): Promise<Stripe.PaymentIntent | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  return stripe.paymentIntents.retrieve(paymentIntentId);
+}
+
+// Create invoice
+export async function createInvoice(
+  customerId: string,
+  items: { amount: number; description: string }[],
+  metadata?: Record<string, string>
+): Promise<Stripe.Invoice | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  // Create invoice items first
+  for (const item of items) {
+    await stripe.invoiceItems.create({
+      customer: customerId,
+      amount: Math.round(item.amount * 100),
+      currency: 'cny',
+      description: item.description,
+    });
+  }
+
+  // Create and finalize invoice
+  const invoice = await stripe.invoices.create({
+    customer: customerId,
+    auto_advance: true,
+    metadata,
+  });
+
+  return stripe.invoices.finalizeInvoice(invoice.id);
+}
+
+// Get invoice PDF URL
+export async function getInvoicePdf(invoiceId: string): Promise<string | null> {
+  const stripe = getStripe();
+  if (!stripe) return null;
+
+  const invoice = await stripe.invoices.retrieve(invoiceId);
+  return invoice.invoice_pdf;
+}
+
 export async function constructWebhookEvent(
   payload: string | Buffer,
   signature: string,

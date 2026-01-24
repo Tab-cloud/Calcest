@@ -3,6 +3,10 @@ import { env, prisma } from '../../config';
 import * as stripeService from '../../services/stripe.service';
 import { logger } from '../../utils/logger';
 import { BadRequestError } from '../../utils/error';
+import {
+  sendPaymentSuccessEmail,
+  sendSubscriptionCanceledEmail,
+} from '../../services/email.service';
 
 const webhooks = new Hono();
 
@@ -73,6 +77,10 @@ webhooks.post('/stripe', async (c) => {
 async function handlePaymentIntentSucceeded(paymentIntent: any) {
   const order = await prisma.order.findFirst({
     where: { stripePaymentIntentId: paymentIntent.id },
+    include: {
+      customer: true,
+      product: true,
+    },
   });
 
   if (order) {
@@ -84,6 +92,24 @@ async function handlePaymentIntentSucceeded(paymentIntent: any) {
       },
     });
     logger.info('Order marked as paid', { orderId: order.id });
+
+    // Send payment success email
+    if (order.customer?.email) {
+      const formatCurrency = (amount: number, currency: string) => {
+        return new Intl.NumberFormat('zh-CN', {
+          style: 'currency',
+          currency: currency,
+        }).format(amount);
+      };
+
+      await sendPaymentSuccessEmail(order.customer.email, {
+        customerName: order.customer.name || order.customer.email,
+        amount: formatCurrency(Number(order.amount), order.currency),
+        orderNo: order.orderNo,
+        productName: order.product?.name,
+      });
+      logger.info('Payment success email sent', { orderId: order.id, email: order.customer.email });
+    }
   }
 }
 
@@ -154,6 +180,10 @@ async function handleSubscriptionUpdated(subscription: any) {
 async function handleSubscriptionDeleted(subscription: any) {
   const dbSubscription = await prisma.subscription.findFirst({
     where: { stripeSubscriptionId: subscription.id },
+    include: {
+      customer: true,
+      product: true,
+    },
   });
 
   if (dbSubscription) {
@@ -165,6 +195,27 @@ async function handleSubscriptionDeleted(subscription: any) {
       },
     });
     logger.info('Subscription canceled', { subscriptionId: dbSubscription.id });
+
+    // Send subscription canceled email
+    if (dbSubscription.customer?.email) {
+      const endDate = dbSubscription.currentPeriodEnd
+        ? new Intl.DateTimeFormat('zh-CN', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+          }).format(new Date(dbSubscription.currentPeriodEnd))
+        : new Intl.DateTimeFormat('zh-CN').format(new Date());
+
+      await sendSubscriptionCanceledEmail(dbSubscription.customer.email, {
+        customerName: dbSubscription.customer.name || dbSubscription.customer.email,
+        planName: dbSubscription.product?.name || 'Subscription',
+        endDate,
+      });
+      logger.info('Subscription canceled email sent', {
+        subscriptionId: dbSubscription.id,
+        email: dbSubscription.customer.email,
+      });
+    }
   }
 }
 

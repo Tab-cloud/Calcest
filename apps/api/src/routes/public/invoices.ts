@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { apiKeyAuth } from '../../middleware/auth';
 import * as invoiceService from '../../services/invoice.service';
+import { generateInvoiceHtml, getInvoiceData } from '../../services/invoice-pdf.service';
 import { paginationSchema } from '../../utils/pagination';
 
 const invoices = new Hono();
@@ -112,6 +113,30 @@ invoices.post('/:id/void', async (c) => {
   return c.json({
     success: true,
     data: invoice,
+  });
+});
+
+// Get invoice HTML (for PDF conversion)
+invoices.get('/:id/html', async (c) => {
+  const project = c.get('project');
+  const invoiceId = c.req.param('id');
+
+  const html = await generateInvoiceHtml(invoiceId, project.id);
+
+  c.header('Content-Type', 'text/html; charset=utf-8');
+  return c.html(html);
+});
+
+// Get invoice data (structured JSON for custom rendering)
+invoices.get('/:id/export', async (c) => {
+  const project = c.get('project');
+  const invoiceId = c.req.param('id');
+
+  const data = await getInvoiceData(invoiceId, project.id);
+
+  return c.json({
+    success: true,
+    data,
   });
 });
 

@@ -7,6 +7,9 @@ const inter = Inter({ subsets: ['latin'] });
 export const metadata: Metadata = {
   title: 'Calcest Admin',
   description: 'Calcest Financial Management Platform',
+  icons: {
+    icon: '/icon.svg',
+  },
 };
 
 export default function RootLayout({

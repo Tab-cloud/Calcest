@@ -143,6 +143,50 @@ export const settingsApi = {
     api.post<StripeTestResult>('/admin/settings/stripe/test'),
 };
 
+// Projects API
+export const projectsApi = {
+  list: (page: number = 1, limit: number = 20) =>
+    api.get<ProjectDetail[]>(`/admin/projects?page=${page}&limit=${limit}`),
+
+  get: (id: string) =>
+    api.get<ProjectDetail>(`/admin/projects/${id}`),
+
+  create: (data: CreateProjectInput) =>
+    api.post<ProjectDetail>('/admin/projects', data),
+
+  update: (id: string, data: UpdateProjectInput) =>
+    api.patch<ProjectDetail>(`/admin/projects/${id}`, data),
+
+  delete: (id: string) =>
+    api.delete(`/admin/projects/${id}`),
+
+  regenerateKeys: (id: string) =>
+    api.post<{ apiKey: string; secretKey: string }>(`/admin/projects/${id}/regenerate-keys`),
+};
+
+// Products API
+export const productsApi = {
+  list: (page: number = 1, limit: number = 20, projectId?: string) =>
+    api.get<Product[]>(
+      `/admin/products?page=${page}&limit=${limit}${projectId ? `&projectId=${projectId}` : ''}`
+    ),
+
+  get: (id: string) =>
+    api.get<Product>(`/admin/products/${id}`),
+
+  create: (data: CreateProductInput) =>
+    api.post<Product>('/admin/products', data),
+
+  update: (id: string, data: UpdateProductInput) =>
+    api.patch<Product>(`/admin/products/${id}`, data),
+
+  delete: (id: string) =>
+    api.delete(`/admin/products/${id}`),
+
+  byProject: (projectId: string) =>
+    api.get<Product[]>(`/admin/products/by-project/${projectId}`),
+};
+
 // Types
 export interface AdminUser {
   id: string;
@@ -250,4 +294,72 @@ export interface StripeTestResult {
     available: { amount: number; currency: string }[];
     pending: { amount: number; currency: string }[];
   };
+}
+
+export interface ProjectDetail {
+  id: string;
+  name: string;
+  apiKey: string;
+  secretKey?: string;
+  webhookUrl: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  customerCount: number;
+  orderCount: number;
+  productCount?: number;
+  subscriptionCount?: number;
+}
+
+export interface CreateProjectInput {
+  name: string;
+  webhookUrl?: string | null;
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  webhookUrl?: string | null;
+  isActive?: boolean;
+}
+
+export interface Product {
+  id: string;
+  projectId: string;
+  projectName?: string;
+  name: string;
+  description: string | null;
+  price: number;
+  currency: string;
+  type: 'ONE_TIME' | 'RECURRING';
+  interval: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR' | null;
+  stripeId?: string | null;
+  stripePriceId?: string | null;
+  isActive: boolean;
+  metadata?: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt?: string;
+  orderCount?: number;
+  subscriptionCount?: number;
+}
+
+export interface CreateProductInput {
+  projectId: string;
+  name: string;
+  description?: string | null;
+  price: number;
+  currency?: string;
+  type: 'ONE_TIME' | 'RECURRING';
+  interval?: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR' | null;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface UpdateProductInput {
+  name?: string;
+  description?: string | null;
+  price?: number;
+  currency?: string;
+  type?: 'ONE_TIME' | 'RECURRING';
+  interval?: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR' | null;
+  isActive?: boolean;
+  metadata?: Record<string, unknown> | null;
 }

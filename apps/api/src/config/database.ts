@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { env } from './env';
+import { logger } from '../utils/logger';
 
 declare global {
   var prisma: PrismaClient | undefined;
@@ -16,14 +17,14 @@ if (env.NODE_ENV !== 'production') {
 export async function connectDatabase() {
   try {
     await prisma.$connect();
-    console.log('Database connected successfully');
+    logger.info('Database connected successfully');
   } catch (error) {
-    console.error('Failed to connect to database:', error);
+    logger.error('Failed to connect to database:', error);
     process.exit(1);
   }
 }
 
 export async function disconnectDatabase() {
   await prisma.$disconnect();
-  console.log('Database disconnected');
+  logger.info('Database disconnected');
 }

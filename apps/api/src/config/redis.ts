@@ -1,5 +1,6 @@
 import Redis from 'ioredis';
 import { env } from './env';
+import { logger } from '../utils/logger';
 
 let redis: Redis | null = null;
 
@@ -9,7 +10,7 @@ export function getRedis(): Redis {
       maxRetriesPerRequest: 3,
       retryStrategy(times) {
         if (times > 3) {
-          console.error('Redis connection failed after 3 retries');
+          logger.error('Redis connection failed after 3 retries');
           return null;
         }
         return Math.min(times * 200, 2000);
@@ -17,11 +18,11 @@ export function getRedis(): Redis {
     });
 
     redis.on('connect', () => {
-      console.log('Redis connected successfully');
+      logger.info('Redis connected successfully');
     });
 
     redis.on('error', (error) => {
-      console.error('Redis error:', error.message);
+      logger.error('Redis error:', error.message);
     });
   }
   return redis;
@@ -31,7 +32,7 @@ export async function disconnectRedis() {
   if (redis) {
     await redis.quit();
     redis = null;
-    console.log('Redis disconnected');
+    logger.info('Redis disconnected');
   }
 }
 

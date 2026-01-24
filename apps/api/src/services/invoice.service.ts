@@ -2,6 +2,8 @@ import { prisma } from '../config';
 import { NotFoundError, BadRequestError } from '../utils/error';
 import { generateInvoiceNo } from '../utils/crypto';
 import { PaginationParams, createPaginatedResult, getPaginationArgs, getOrderByArgs } from '../utils/pagination';
+import { sendInvoiceEmail } from './email.service';
+import { logger } from '../utils/logger';
 import type { Invoice, InvoiceStatus, Prisma } from '@prisma/client';
 
 export interface CreateInvoiceInput {
@@ -165,12 +167,63 @@ export async function finalizeInvoice(projectId: string, invoiceId: string): Pro
     throw new BadRequestError(`Cannot finalize invoice with status '${invoice.status}'`);
   }
 
-  return prisma.invoice.update({
+  const updated = await prisma.invoice.update({
     where: { id: invoiceId },
     data: {
       status: 'OPEN',
     },
+    include: {
+      customer: true,
+      order: {
+        include: {
+          product: true,
+        },
+      },
+      subscription: {
+        include: {
+          product: true,
+        },
+      },
+    },
   });
+
+  // Send invoice email
+  if (updated.customer?.email) {
+    const formatCurrency = (amount: number, currency: string) => {
+      return new Intl.NumberFormat('zh-CN', {
+        style: 'currency',
+        currency: currency,
+      }).format(amount);
+    };
+
+    const formatDate = (date: Date | null) => {
+      if (!date) return undefined;
+      return new Intl.DateTimeFormat('zh-CN', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      }).format(date);
+    };
+
+    const items: string[] = [];
+    if (updated.order?.product) {
+      items.push(updated.order.product.name);
+    }
+    if (updated.subscription?.product) {
+      items.push(updated.subscription.product.name);
+    }
+
+    await sendInvoiceEmail(updated.customer.email, {
+      customerName: updated.customer.name || updated.customer.email,
+      amount: formatCurrency(Number(updated.amount), updated.currency),
+      invoiceNo: updated.invoiceNo,
+      dueDate: formatDate(updated.dueDate),
+      items: items.length > 0 ? items : undefined,
+    });
+    logger.info('Invoice email sent', { invoiceId, email: updated.customer.email });
+  }
+
+  return updated;
 }
 
 export async function payInvoice(projectId: string, invoiceId: string): Promise<Invoice> {

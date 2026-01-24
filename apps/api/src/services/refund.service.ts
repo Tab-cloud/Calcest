@@ -2,6 +2,8 @@ import { prisma } from '../config';
 import { NotFoundError, BadRequestError } from '../utils/error';
 import { generateRefundNo } from '../utils/crypto';
 import { PaginationParams, createPaginatedResult, getPaginationArgs, getOrderByArgs } from '../utils/pagination';
+import { sendRefundProcessedEmail } from './email.service';
+import { logger } from '../utils/logger';
 import type { Refund, RefundStatus, Prisma } from '@prisma/client';
 
 export interface CreateRefundInput {
@@ -194,6 +196,29 @@ export async function processRefund(projectId: string, refundId: string): Promis
       description: `Refund ${refund.refundNo}`,
     },
   });
+
+  // Send refund processed email
+  const customer = await prisma.customer.findUnique({
+    where: { id: refund.customerId },
+  });
+
+  if (customer?.email) {
+    const formatCurrency = (amount: number, currency: string) => {
+      return new Intl.NumberFormat('zh-CN', {
+        style: 'currency',
+        currency: currency,
+      }).format(amount);
+    };
+
+    await sendRefundProcessedEmail(customer.email, {
+      customerName: customer.name || customer.email,
+      amount: formatCurrency(Number(refund.amount), refund.currency),
+      refundNo: refund.refundNo,
+      orderNo: order?.orderNo || '',
+      reason: refund.reason || undefined,
+    });
+    logger.info('Refund processed email sent', { refundId, email: customer.email });
+  }
 
   return updatedRefund;
 }

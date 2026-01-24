@@ -167,15 +167,15 @@ bun prisma db seed
 bun dev
 
 # 或者分别启动
-bun run dev:api      # 启动 API 服务 (端口 3000)
-bun run dev:admin    # 启动管理后台 (端口 3001)
+bun run dev:api      # 启动 API 服务 (端口 7002)
+bun run dev:admin    # 启动管理后台 (端口 7000)
 ```
 
 ### 6. 访问应用
 
-- **API 文档**: http://localhost:7000/docs
+- **API 文档**: http://localhost:7002/docs
 - **管理后台**: http://localhost:7000
-- **健康检查**: http://localhost:6666/health
+- **健康检查**: http://localhost:7002/health
 
 默认管理员账号：
 - 邮箱: `admin@calcest.com`
